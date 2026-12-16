@@ -97,11 +97,26 @@ impl Monitor {
     }
 }
 pub fn memory() -> Option<f32> {
+    memory_status().map(|m| m.load)
+}
+
+#[derive(Clone, Copy)]
+pub struct MemoryStatus {
+    pub load: f32,
+    pub used_gb: f64,
+    pub total_gb: f64,
+}
+
+pub fn memory_status() -> Option<MemoryStatus> {
     let mut mem = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     unsafe { GlobalMemoryStatusEx(&mut mem) }
         .ok()
-        .map(|_| mem.dwMemoryLoad as f32)
+        .map(|_| MemoryStatus {
+            load: mem.dwMemoryLoad as f32,
+            used_gb: mem.ullTotalPhys.saturating_sub(mem.ullAvailPhys) as f64 / 1_073_741_824.,
+            total_gb: mem.ullTotalPhys as f64 / 1_073_741_824.,
+        })
 }

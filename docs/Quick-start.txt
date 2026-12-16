@@ -1,7 +1,7 @@
-FORGE UI    /    0.5.0
+FORGE UI    /    0.5.5
 Windows x64
 
-Open ForgeUI-0.5.exe. Keep PresentMon beside it in its own folder for FPS capture.
+Open ForgeUI-0.5.5.exe. Keep PresentMon beside it in its own folder for FPS capture.
 Click or press Esc to skip the intro. Replay or disable it in Settings.
 
 DESIGNER

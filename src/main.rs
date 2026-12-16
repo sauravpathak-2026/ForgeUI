@@ -193,16 +193,67 @@ fn snapshot(dir: &Path) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
     }
-    ui.data.theme = model::Theme::default();
+    ui.data.theme = model::Theme::preset(1);
+    ui.data.theme.hud.style = 2;
+    let mut study = session::Session::default();
+    study.goal = "Differential equations".into();
+    for task in [
+        "Organise lecture notes",
+        "Review matrices",
+        "Practice problems",
+        "Send project outline",
+        "Prepare for tomorrow",
+    ] {
+        study.add(task);
+    }
+    study.check(0);
+    study.check(1);
     let mut monitor = telemetry::Monitor::default();
-    monitor.update(true, false);
+    // Take two readings for counters based on a delta. Do not start FPS capture.
+    for _ in 0..30 {
+        monitor.update(true, false);
+        if telemetry::latest().sequence >= 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Compare the actual widget renderer on three backgrounds without publishing a layout.
+    for (look, wall) in [0, 4, 7].into_iter().enumerate() {
+        ui.data.select(wall);
+        ui.data.resolve_design(dir, (1920., 1080.));
+        paint::snapshot(&dir.join(format!("widgets-{look}.png")), 1280, 720, |p| {
+            let key = ui.data.preview(p, dir, wall, true).unwrap();
+            p.photo(&key, 0., 0., 1280., 720., 0., 0, 1.);
+            monitor.update(true, false);
+            let theme = &mut ui.data.theme;
+            let positions = [
+                (52., 64.),
+                (52., 384.),
+                (869., 298.),
+                (958., 64.),
+                (498., 517.),
+            ];
+            for (i, (x, y)) in positions.into_iter().enumerate() {
+                theme.choose_look(i, look);
+                let (w, h) = widget::size(i, theme);
+                theme.design.screen = (1280., 720.);
+                theme.widgets[i].x = x / (1280. - w);
+                theme.widgets[i].y = y / (720. - h);
+                p.transform(1., x, y);
+                widget::draw(p, theme, i, &study, false);
+            }
+            p.transform(1., 0., 0.);
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    ui.data.theme = model::Theme::default();
+
     for i in [0, 3, 2, 4, 1, 6, 5] {
         ui.page = i;
         if i == 1 {
             ui.data.theme = model::Theme::preset(1);
             ui.selected = 1;
-            ui.session.add("Review lecture notes");
-            ui.session.add("Practice problems");
+            ui.session = study.clone();
             ui.data.resolve_design(dir, (1920., 1080.));
             ui.page = 7;
             for j in [1, 2, 3, 4] {

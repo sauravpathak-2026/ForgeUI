@@ -398,7 +398,8 @@ impl StudioWindow {
             WHITE,
             -1,
         );
-        p.text("v0.5.0", w - 230., 6., 70., 38., 12., 500, FADE, 1);
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        p.text(version, w - 230., 6., 70., 38., 12., 500, FADE, 1);
         for (i, icon) in [
             '\u{e921}',
             if maximized { '\u{e923}' } else { '\u{e922}' },
@@ -1204,7 +1205,12 @@ impl StudioWindow {
                 p.text("No backup yet", w - 210., y, 153., 81., 14., 500, DIM, 1)
             }
         }
-        p.text("Forge UI   /   0.5.0      ·      Native Rust   +   Direct2D      ·      Local storage only",LEFT,732.,width,35.,14.,500,DIM,-1);
+        let about = concat!(
+            "Forge UI   /   ",
+            env!("CARGO_PKG_VERSION"),
+            "      ·      Native Rust   +   Direct2D      ·      Local storage only"
+        );
+        p.text(about, LEFT, 732., width, 35., 14., 500, DIM, -1);
     }
     pub fn move_widget(&mut self, i: usize, dx: f32, dy: f32) {
         let Area(_, _, w, h) = self.monitor;

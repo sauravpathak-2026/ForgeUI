@@ -82,13 +82,9 @@ pub fn draw(p: &mut Paint, style: Style, use24: bool, hover: bool) {
 }
 
 fn paint_face(p: &mut Paint, s: Style, t: &Time, hover: bool) {
-    // Zero alpha makes a layered window pass mouse events through to the
-    // desktop. One alpha step keeps a text-only clock easy to drag.
-    let opacity = (s.opacity as f32 / 100.).max(1. / 255.);
-    let radius = s.radius.clamp(0., 112.);
-    p.alpha(1., 1., 518., 228., radius, s.surface, opacity);
+    crate::widget::surface(p, s, 520., 230.);
     if hover {
-        p.alpha(1., 1., 518., 228., radius, s.surface, 0.18);
+        p.alpha(0., 0., 520., 230., s.radius, s.surface, 0.18);
     }
     match s.look {
         1 => glass(p, s, t),
@@ -97,229 +93,274 @@ fn paint_face(p: &mut Paint, s: Style, t: &Time, hover: bool) {
     }
 }
 
-// A soft falloff confined to the supplied rectangle, including on a WIC
-// surface whose origin and scale differ from the Studio preview.
-fn haze(p: &Paint, center: (f32, f32), size: (f32, f32), c: u32, strength: f32) {
-    for i in (1..=20).rev() {
-        let r = i as f32 / 20.;
-        let (rx, ry) = (size.0 * r, size.1 * r);
-        p.alpha(
-            center.0 - rx,
-            center.1 - ry,
-            2. * rx,
-            2. * ry,
-            rx.min(ry),
-            c,
-            strength * (1. - r) * 0.1,
+// The small landscape is a time-of-day illustration, not a local sunrise
+// forecast. The sun follows a 06:00–18:00 arc, then the moon takes its place.
+fn sky(t: &Time) -> (bool, f32, f32) {
+    let daylight = (6..18).contains(&t.hour);
+    let progress = ((t.hour + 6) % 12 * 60 + t.minute) as f32 / 720.;
+    let angle = progress * TAU / 2.;
+    (daylight, 420. - 31. * angle.cos(), 104. - 36. * angle.sin())
+}
+
+fn landscape(p: &Paint, s: Style, t: &Time) {
+    let (daylight, x, y) = sky(t);
+    let night = mix(0x0e1323, s.accent, 0.14);
+    let paper = mix(0xfff9ea, s.accent, 0.18);
+    let sky_ink = if daylight { paper } else { night };
+    let ridge = mix(night, s.accent, if daylight { 0.74 } else { 0.48 });
+    let lake = mix(ridge, paper, if daylight { 0.58 } else { 0.18 });
+
+    // An arched window with a flat sill. Keep every detail inside the arch
+    // without a clipping layer, even when the panel itself is transparent.
+    p.round(354., 32., 132., 132., 66., sky_ink);
+    p.rect(354., 98., 132., 100., sky_ink);
+    if !daylight {
+        for (sx, sy, r) in [
+            (383., 65., 1.4),
+            (411., 48., 1.),
+            (445., 54., 1.5),
+            (461., 73., 1.),
+            (403., 90., 1.),
+            (437., 96., 1.),
+        ] {
+            p.round(sx - r, sy - r, 2. * r, 2. * r, r, paper);
+        }
+    }
+    let disc = if daylight {
+        mix(s.accent, night, 0.12)
+    } else {
+        paper
+    };
+    if s.glow {
+        for radius in [24., 28., 32.] {
+            p.alpha(
+                x - radius,
+                y - radius,
+                2. * radius,
+                2. * radius,
+                radius,
+                disc,
+                0.075,
+            );
+        }
+    }
+    p.round(x - 18., y - 18., 36., 36., 18., disc);
+    if !daylight {
+        p.round(x - 9., y - 22., 31., 31., 15.5, sky_ink);
+    }
+    p.poly(
+        &[
+            (354., 106.),
+            (379., 118.),
+            (406., 101.),
+            (430., 122.),
+            (467., 94.),
+            (486., 105.),
+            (486., 152.),
+            (354., 152.),
+        ],
+        ridge,
+    );
+    p.poly(
+        &[
+            (354., 121.),
+            (371., 110.),
+            (416., 139.),
+            (437., 125.),
+            (453., 131.),
+            (486., 114.),
+            (486., 152.),
+            (354., 152.),
+        ],
+        mix(night, ridge, 0.52),
+    );
+    p.rect(354., 152., 132., 46., lake);
+    // Broken reflections follow the disc across the water.
+    for (i, width) in [27., 18., 31., 12., 20., 9.].into_iter().enumerate() {
+        p.round(
+            x - width / 2.,
+            155. + i as f32 * 5.,
+            width,
+            1.5,
+            0.75,
+            paper,
         );
     }
+    p.poly(
+        &[
+            (354., 132.),
+            (394., 151.),
+            (365., 154.),
+            (389., 166.),
+            (420., 175.),
+            (452., 163.),
+            (479., 160.),
+            (456., 154.),
+            (486., 135.),
+            (486., 198.),
+            (354., 198.),
+        ],
+        night,
+    );
 }
 
 fn editorial(p: &mut Paint, s: Style, t: &Time) {
+    landscape(p, s, t);
     let digits = t.digits();
-    let mut date = format!("{}  {}  {}", t.day, MONTHS[t.month], t.year);
-    if !t.use24 {
-        date.push_str("   ·   ");
-        date.push_str(t.period());
-    }
-    if s.glow {
-        haze(p, (260., 115.), (259., 114.), s.surface, 0.40);
-        haze(p, (260., 154.), (148., 70.), s.accent, 0.20);
-    }
-    for (offset, c) in [(1.6, mix(s.surface, s.ink, 0.10)), (0., s.ink)] {
+    let date = format!("{:02}   {}   {}", t.day, MONTHS[t.month], t.year);
+    p.round(31., 39., 22., 3., 1.5, s.accent);
+    // A fine offset edge keeps the transparent clock legible on photographs.
+    for (offset, color) in [(1., crate::palette::readable(s.ink)), (0., s.ink)] {
+        if offset > 0. && s.opacity > 60 {
+            continue;
+        }
         p.tracked(
             "Segoe UI",
             DAYS[t.weekday],
-            100.,
-            10. + offset,
-            320.,
-            34.,
-            20.,
+            65.,
+            28. + offset,
+            205.,
+            25.,
+            16.,
+            700,
+            4.2,
+            color,
+            -1,
+        );
+        p.tracked(
+            "Segoe UI",
+            t.period(),
+            274.,
+            28. + offset,
+            51.,
+            25.,
+            15.,
             600,
-            7.,
-            c,
-            0,
+            2.,
+            color,
+            1,
         );
         p.tracked(
             s.typeface(),
             &digits,
-            12.,
-            29. + offset,
-            496.,
-            156.,
-            154.,
+            30.,
+            53. + offset,
+            295.,
+            120.,
+            134.,
             s.weight,
             s.tracking as f32,
-            c,
-            0,
+            color,
+            -1,
         );
         p.tracked(
             "Segoe UI",
             &date,
-            36.,
-            183. + offset,
-            448.,
-            35.,
-            18.,
+            31.,
+            174. + offset,
+            294.,
+            30.,
+            16.,
             600,
-            3.8,
-            c,
-            0,
+            3.1,
+            color,
+            -1,
         );
     }
-    // A pair of fine rules and diamond stops frame the dateline.
-    for direction in [-1., 1.] {
-        let x = 260. + direction * 116.;
-        p.line(
-            x + direction * 11.,
-            28.,
-            x + direction * 72.,
-            28.,
-            1.5,
-            s.accent,
-        );
-        p.poly(
-            &[(x - 4., 28.), (x, 24.), (x + 4., 28.), (x, 32.)],
-            s.accent,
-        );
-    }
+}
+
+// First Monday-based column and number of days. The current weekday comes
+// from the same local time sample as the clock, including across midnight.
+fn month_grid(t: &Time) -> (usize, usize) {
+    let monday_based = (t.weekday + 6) % 7;
+    let days_since_first = t.day as usize - 1;
+    let column = (monday_based + 7 - days_since_first % 7) % 7;
+    let leap = t.year % 4 == 0 && (t.year % 100 != 0 || t.year % 400 == 0);
+    let days = match t.month {
+        1 if leap => 29,
+        1 => 28,
+        3 | 5 | 8 | 10 => 30,
+        _ => 31,
+    };
+    (column, days)
 }
 
 fn glass(p: &mut Paint, s: Style, t: &Time) {
-    let radius = s.radius.clamp(0., 112.);
-    let alpha = s.opacity as f32 / 100.;
-    let glint = mix(s.surface, s.ink, 0.52);
-    if alpha > 0. {
-        // Broad top shimmer, then a fine edge that catches the light.
-        for i in 1..=18 {
-            let k = i as f32 / 18.;
-            p.alpha(
-                1.,
-                1.,
-                518.,
-                (1. - k) * 125. + 102.,
-                radius.min(51.),
-                0xffffff,
-                0.0045 * alpha,
-            );
-        }
-        p.outline(
-            1.5,
-            1.5,
-            517.,
-            227.,
-            radius,
-            1.2,
-            mix(s.surface, glint, 0.72),
-        );
-        let edge = radius.max(32.);
-        p.line(edge + 2., 1.5, 518. - edge, 1.5, 1.5, glint);
-    }
-    if s.glow {
-        haze(p, (122., 89.), (117., 83.), s.accent, 0.33);
-        haze(p, (404., 150.), (104., 73.), s.accent, 0.30);
-    }
     p.tracked(
         "Segoe UI",
         DAYS[t.weekday],
-        34.,
+        30.,
+        36.,
+        180.,
         28.,
-        232.,
-        32.,
-        19.,
-        600,
-        4.,
+        16.,
+        700,
+        2.8,
         s.ink,
         -1,
     );
-    if !t.use24 {
-        p.tracked(
-            "Segoe UI",
-            t.period(),
-            270.,
-            28.,
-            54.,
-            32.,
-            18.,
-            700,
-            2.,
-            s.ink,
-            1,
-        );
-    }
+    p.tracked(
+        "Segoe UI",
+        t.period(),
+        209.,
+        36.,
+        46.,
+        28.,
+        14.,
+        600,
+        1.5,
+        s.ink,
+        1,
+    );
     p.tracked(
         s.typeface(),
         &t.digits(),
-        26.,
-        49.,
-        302.,
-        124.,
-        111.,
+        29.,
+        63.,
+        226.,
+        99.,
+        91.,
         s.weight,
         s.tracking as f32,
         s.ink,
-        0,
+        -1,
     );
+    let date = format!("{} {}  ·  {}", t.day, MONTHS[t.month], t.year);
+    p.tracked(
+        "Segoe UI", &date, 30., 163., 225., 32., 15., 600, 1.3, s.ink, -1,
+    );
+    p.alpha(273., 32., 1., 166., 0., s.ink, 0.20);
 
-    // Monday-first week strip. Local SYSTEMTIME starts on Sunday.
-    for (i, day) in ["M", "T", "W", "T", "F", "S", "S"].into_iter().enumerate() {
-        let x = 48. + 42.6 * i as f32;
-        let today = i == (t.weekday + 6) % 7;
-        if today {
-            p.round(x - 16., 167., 32., 32., 16., s.accent);
-        }
-        let mark = if today { on_accent(s.accent) } else { s.ink };
+    // Fill the same space for a four-, five- or six-week month.
+    let (start, days) = month_grid(t);
+    let rows = (start + days).div_ceil(7);
+    let step = 144. / rows as f32;
+    let column_x = |col: usize| 304. + 30. * col as f32;
+    for (col, day) in ["M", "T", "W", "T", "F", "S", "S"].into_iter().enumerate() {
+        p.text(day, column_x(col) - 14., 28., 28., 24., 12., 700, s.ink, 0);
+    }
+    for d in 1..=days {
+        let cell = start + d - 1;
+        let x = column_x(cell % 7);
+        let y = 57. + (cell / 7) as f32 * step + step / 2.;
+        let (weight, color) = if d == t.day as usize {
+            p.round(x - 12., y - 12., 24., 24., 12., s.accent);
+            (700, crate::palette::readable(s.accent))
+        } else {
+            (500, s.ink)
+        };
         p.text(
-            day,
-            x - 15.,
-            167.,
-            30.,
-            32.,
-            16.,
-            if today { 700 } else { 500 },
-            mark,
+            &d.to_string(),
+            x - 14.,
+            y - 12.,
+            28.,
+            24.,
+            14.,
+            weight,
+            color,
             0,
         );
     }
-    // A two-ring tear-off calendar. The fine separator runs behind the rings.
-    let cr = radius.min(19.);
-    p.alpha(351., 46., 136., 143., cr, s.surface, 0.49);
-    p.alpha(351., 46., 136., 143., cr, s.ink, 0.10);
-    p.outline(351., 46., 136., 143., cr, 1.2, glint);
-    for x in [381., 457.] {
-        p.round(x - 4., 36., 8., 22., 4., s.accent);
-    }
-    p.tracked(
-        "Segoe UI",
-        &MONTHS[t.month][..3],
-        356.,
-        58.,
-        126.,
-        33.,
-        19.,
-        700,
-        3.,
-        s.ink,
-        0,
-    );
-    p.alpha(352., 96., 134., 1., 0., s.ink, 0.29);
-    p.tracked(
-        s.typeface(),
-        &format!("{:02}", t.day),
-        355.,
-        95.,
-        128.,
-        87.,
-        72.,
-        s.weight,
-        s.tracking as f32 * 0.45,
-        s.ink,
-        0,
-    );
-}
-
-fn on_accent(c: u32) -> u32 {
-    crate::palette::readable(c)
 }
 
 // Unit vector in screen coordinates. Zero is twelve o'clock.
@@ -330,37 +371,28 @@ fn direction(turn: f32) -> (f32, f32) {
 
 fn instrument(p: &mut Paint, s: Style, t: &Time) {
     let (x, y) = (115., 115.);
-    let rim = mix(s.surface, s.ink, 0.31);
-    let secondary = mix(s.ink, s.surface, 0.22);
-    if s.glow {
-        haze(p, (x, y), (112., 112.), s.accent, 0.37);
-        haze(p, (417., 114.), (100., 95.), s.accent, 0.16);
-    }
-    p.alpha(x - 93., y - 93., 186., 186., 93., s.surface, 0.56);
-    p.outline(x - 93., y - 93., 186., 186., 93., 1.4, rim);
-    p.outline(
-        x - 88.,
-        y - 88.,
-        176.,
-        176.,
-        88.,
-        1.2,
-        mix(s.surface, s.ink, 0.18),
-    );
+    let steel = mix(s.surface, s.ink, 0.58);
+    let rim = mix(s.surface, s.ink, 0.25);
+    let secondary = mix(s.surface, s.ink, 0.85);
+    p.alpha(19., 19., 192., 192., 96., s.surface, 0.45);
+    p.outline(19., 19., 192., 192., 96., 1.6, steel);
+    p.outline(23., 23., 184., 184., 92., 1., rim);
+    p.outline(50., 50., 130., 130., 65., 1., rim);
+
     for i in 0..60 {
         let (dx, dy) = direction(i as f32 / 60.);
-        let (radius, thick, color) = if i % 15 == 0 {
-            (69., 3.5, s.accent)
+        let (inner, thick, color) = if i % 15 == 0 {
+            (70., 4., s.accent)
         } else if i % 5 == 0 {
-            (72., 2.7, s.ink)
+            (73., 3., s.ink)
         } else {
-            (78., 1.5, secondary)
+            (81., 1.5, steel)
         };
         p.line(
-            x + radius * dx,
-            y + radius * dy,
-            x + 82. * dx,
-            y + 82. * dy,
+            x + inner * dx,
+            y + inner * dy,
+            x + 86. * dx,
+            y + 86. * dy,
             thick,
             color,
         );
@@ -370,45 +402,50 @@ fn instrument(p: &mut Paint, s: Style, t: &Time) {
         p.font(
             "Bahnschrift",
             n,
-            x + dx * 55. - 15.,
-            y + dy * 55. - 12.,
-            30.,
+            x + dx * 50. - 14.,
+            y + dy * 50. - 12.,
+            28.,
             24.,
-            15.,
+            16.,
             600,
             secondary,
             0,
         );
     }
+    // The hands taper to distinct tips. An opaque edge separates them when
+    // they cross the applied numerals or align with each other.
     let (hour, minute) = t.hands();
-    for (turn, len, thick, color) in [(hour, 43., 6., s.ink), (minute, 67., 3.5, s.accent)] {
+    for (turn, length, width, color) in [(hour, 43., 4., s.ink), (minute, 74., 2.4, s.accent)] {
         let (dx, dy) = direction(turn);
-        let (ex, ey) = (x + dx * len, y + dy * len);
-        p.line(x - dx * 9., y - dy * 9., ex, ey, thick + 2., s.surface);
-        p.line(x - dx * 9., y - dy * 9., ex, ey, thick, color);
-        p.round(
-            ex - thick / 2.,
-            ey - thick / 2.,
-            thick,
-            thick,
-            thick / 2.,
-            color,
-        );
+        let point = |r: f32, w: f32| (x + r * dx - w * dy, y + r * dy + w * dx);
+        for (offset, fill) in [(1.3, s.surface), (0., color)] {
+            let half = width + offset;
+            p.poly(
+                &[
+                    point(-12., -half),
+                    point(length - 9., -half * 0.70),
+                    point(length + offset, 0.),
+                    point(length - 9., half * 0.70),
+                    point(-12., half),
+                ],
+                fill,
+            );
+        }
     }
-    p.round(x - 7., y - 7., 14., 14., 7., s.accent);
-    p.round(x - 3., y - 3., 6., 6., 3., s.surface);
+    p.round(x - 8., y - 8., 16., 16., 8., s.surface);
+    p.round(x - 6., y - 6., 12., 12., 6., s.accent);
+    p.round(x - 2., y - 2., 4., 4., 2., s.surface);
 
-    p.round(235., 43., 8., 8., 4., s.accent);
     p.tracked(
         "Bahnschrift",
-        "LOCAL TIME",
-        254.,
-        31.,
-        174.,
-        33.,
-        16.,
+        DAYS[t.weekday],
+        234.,
+        28.,
+        193.,
+        30.,
+        17.,
         600,
-        2.8,
+        2.7,
         secondary,
         -1,
     );
@@ -416,49 +453,58 @@ fn instrument(p: &mut Paint, s: Style, t: &Time) {
         "Bahnschrift",
         t.period(),
         435.,
-        31.,
+        28.,
         54.,
-        33.,
+        30.,
         16.,
         600,
         1.7,
-        s.accent,
+        s.ink,
         1,
     );
     p.tracked(
         s.typeface(),
         &t.digits(),
-        224.,
+        234.,
         59.,
-        271.,
-        105.,
+        255.,
+        91.,
         94.,
         s.weight,
         s.tracking as f32,
         s.ink,
-        0,
+        -1,
     );
-    p.rect(235., 158., 253., 1., rim);
-    p.rect(235., 157., 30., 3., s.accent);
-    let date = format!(
-        "{}  /  {:02} {}  /  {}",
-        &DAYS[t.weekday][..3],
-        t.day,
-        &MONTHS[t.month][..3],
-        t.year
-    );
+    let fraction = (t.hour * 60 + t.minute) as f32 / 1440.;
+    let now = 234. + 255. * fraction;
+    p.alpha(234., 159., 255., 2., 1., s.ink, 0.22);
+    p.rect(234., 159., now - 234., 2., s.accent);
+    for i in 0..=24 {
+        let u = 234. + 255. * i as f32 / 24.;
+        let size = if i % 6 == 0 { 6. } else { 3. };
+        p.line(
+            u,
+            160. - size,
+            u,
+            160. + size,
+            1.5,
+            if u < now { s.accent } else { steel },
+        );
+    }
+    p.round(now - 4., 156., 8., 8., 4., s.accent);
+    let date = format!("{:02}   {}   {}", t.day, MONTHS[t.month], t.year);
     p.tracked(
         "Bahnschrift",
         &date,
         234.,
-        169.,
-        256.,
-        35.,
-        18.,
+        174.,
+        255.,
+        28.,
+        17.,
         500,
-        1.8,
+        1.7,
         secondary,
-        0,
+        -1,
     );
 }
 
@@ -489,5 +535,51 @@ mod tests {
         t.use24 = true;
         assert_eq!(t.digits(), "15:30");
         assert_eq!(direction(0.), (0., -1.));
+    }
+
+    #[test]
+    fn calendar_handles_leap_days_and_six_rows() {
+        let mut t = Time {
+            hour: 12,
+            minute: 0,
+            weekday: 4, // Thursday 29 February 2024
+            day: 29,
+            month: 1,
+            year: 2024,
+            use24: true,
+        };
+        assert_eq!(month_grid(&t), (3, 29));
+        t.year = 2100;
+        t.day = 1;
+        t.weekday = 1;
+        assert_eq!(month_grid(&t), (0, 28));
+        t.year = 2000;
+        t.weekday = 2;
+        assert_eq!(month_grid(&t), (1, 29));
+        t.year = 2026;
+        t.month = 2;
+        t.day = 31;
+        t.weekday = 2;
+        assert_eq!(month_grid(&t), (6, 31));
+    }
+
+    #[test]
+    fn sun_and_moon_share_a_twelve_hour_arc() {
+        let mut t = Time {
+            hour: 6,
+            minute: 0,
+            weekday: 1,
+            day: 1,
+            month: 0,
+            year: 2024,
+            use24: false,
+        };
+        assert_eq!(sky(&t), (true, 389., 104.));
+        t.hour = 12;
+        assert_eq!(sky(&t), (true, 420., 68.));
+        t.hour = 18;
+        assert_eq!(sky(&t), (false, 389., 104.));
+        t.hour = 0;
+        assert_eq!(sky(&t), (false, 420., 68.));
     }
 }

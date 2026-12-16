@@ -254,11 +254,11 @@ fn layout(theme: &Theme, s: &Session) -> Result<Vec<Option<Tile>>, String> {
     Ok(tiles)
 }
 
-fn minute() -> u16 {
+fn minute() -> ((u16, u16, u16), u16) {
     unsafe {
         let mut t = zeroed();
         GetLocalTime(&mut t);
-        t.wHour * 60 + t.wMinute
+        ((t.wYear, t.wMonth, t.wDay), t.wHour * 60 + t.wMinute)
     }
 }
 
@@ -346,7 +346,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
                             FOCUS => left != last_remaining || finished,
                             GAMING => hud_due,
                             4 => ram_due || time != last_minute,
-                            2 => rolled,
+                            2 => rolled || time.0 != last_minute.0,
                             _ => false,
                         };
                         if refresh && let Some(t) = tile {
@@ -527,6 +527,36 @@ fn hidden_native_surfaces() {
                 tile.hover = true;
                 tile.paint(i, &theme, &session).unwrap();
                 assert_eq!(IsWindowVisible(tile.window.0), 0);
+            }
+            // Exercise both compact HUDs at their original sizes with the
+            // hover toolbar and render a full checklist at fractional scale.
+            for style in [0, 2] {
+                theme.hud.style = style;
+                let mut hud = Tile::create(GAMING, bounds, &theme).unwrap();
+                for look in 0..3 {
+                    theme.choose_look(GAMING, look);
+                    for hover in [false, true] {
+                        hud.hover = hover;
+                        hud.paint(GAMING, &theme, &session).unwrap();
+                    }
+                }
+            }
+            let mut study = session.clone();
+            for i in 0..6 {
+                study.add("Review differential equations");
+                if i % 2 == 0 {
+                    study.check(i);
+                }
+            }
+            study.adjust(155);
+            for i in [FOCUS, 2] {
+                theme.widgets[i].scale = 0.75;
+                let mut tile = Tile::create(i, bounds, &theme).unwrap();
+                tile.hover = true;
+                for look in 0..3 {
+                    theme.choose_look(i, look);
+                    tile.paint(i, &theme, &study).unwrap();
+                }
             }
             let win = Window::new(TILE, 0).unwrap();
             let mut p =

@@ -7,7 +7,7 @@ use crate::{
     palette::readable,
     session::Session,
 };
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 pub fn size(i: usize, theme: &Theme) -> (f32, f32) {
@@ -46,154 +46,66 @@ pub fn short(s: &str, n: usize) -> String {
     }
 }
 
-// A nearly transparent hit surface keeps controls usable on a fully clear layer.
-// Rounded corners remain transparent to the windows underneath.
+// A nearly transparent hit surface keeps a text-only layer draggable.
 pub(crate) fn surface(p: &Paint, st: Style, w: f32, h: f32) {
     let a = st.opacity as f32 / 100.;
     let r = st.radius.clamp(0., h.min(w) * 0.5);
+    p.alpha(0., 0., w, h, r, st.surface, a.max(0.008));
+    if a == 0. {
+        return;
+    }
     let glass = st.look == 1;
-    let inset = if glass && a > 0. { 1. } else { 0. };
-    if glass && a > 0. {
-        p.alpha(0., 0., w, h, r, st.ink, 0.28 * a);
-    }
-    p.alpha(
-        inset,
-        inset,
-        w - 2. * inset,
-        h - 2. * inset,
-        (r - inset).max(0.),
-        st.surface,
-        a.max(0.008),
-    );
-    if glass {
-        // Taper the upper highlight along the curved edge.
-        let span = (h - 2. * r).max(0.);
-        for i in 0..24 {
-            let u = i as f32 / 24.;
-            p.alpha(
-                2.,
-                2.,
-                w - 4.,
-                h - 4. - span * u,
-                (r - 2.).max(0.),
-                st.ink,
-                0.004 * a * (span / h),
-            );
-        }
-        p.alpha(r + 1., 0., w - r * 2. - 2., 1., 0., st.ink, 0.36 * a);
-    }
-    if st.glow {
-        for i in 0..20 {
-            let u = i as f32 / 20.;
-            let width = w * (0.75 - 0.62 * u);
-            let height = h * (0.95 - 0.65 * u);
-            let pad = (r + 2. - height.min(width) * 0.5).max(2.).min(h - height);
-            p.alpha(
-                pad,
-                pad,
-                width,
-                height,
-                (r - 1.).max(0.).min(width.min(height) * 0.5),
-                st.accent,
-                0.012 * a,
-            );
-        }
-    }
-}
-
-fn header(p: &mut Paint, st: Style, title: &str, status: &str) {
-    let y = 27.;
-    let x = match st.look {
-        0 => {
-            p.round(22., y - 1., 18., 2., 1., st.accent);
-            51.
-        }
-        1 => {
-            p.alpha(20., y - 8., 16., 16., 8., st.accent, 0.18);
-            p.round(24., y - 4., 8., 8., 4., st.accent);
-            45.
-        }
-        _ => {
-            for j in 0..3 {
-                let x = 22. + j as f32 * 5.;
-                p.line(x, y + 5., x + 4., y - 5., 2., st.accent);
-            }
-            46.
-        }
+    let tint = match (glass, st.glow) {
+        (true, true) => mix(st.accent, st.ink, 0.24),
+        (true, false) => st.ink,
+        _ => st.accent,
     };
-    p.tracked(
-        "Segoe UI",
-        title,
-        x,
-        y - 12.,
-        111.,
-        24.,
-        12.,
-        700,
-        if st.look == 0 { 2.6 } else { 1.6 },
-        st.ink,
-        -1,
-    );
-    if !status.is_empty() {
-        p.text(
-            status,
-            163.,
-            y - 12.,
-            111.,
-            24.,
-            13.,
-            500,
-            mix(st.surface, st.ink, 0.80),
-            1,
-        );
-    }
-}
-
-// A circular gauge has a stationary start mark at noon, and the data endpoint
-// advances clockwise. Interpolate the last segment to keep small changes visible.
-fn ring(p: &Paint, st: Style, x: f32, y: f32, r: f32, fraction: f32) {
-    let t = 4.;
-    let n = (r * 2.4).ceil();
-    let len = fraction.clamp(0., 1.) * n;
-    let point = |i: f32| {
-        let (sin, cos) = (TAU * i / n - FRAC_PI_2).sin_cos();
-        (x + cos * r, y + sin * r)
+    let wash = match (glass, st.glow) {
+        (true, true) => 0.34,
+        (true, false) => 0.12,
+        (false, true) => 0.15,
+        _ => 0.,
     };
-    p.outline(
-        x - r,
-        y - r,
-        r * 2.,
-        r * 2.,
+    p.tint_panel(
+        w,
+        h,
         r,
-        t,
-        mix(st.surface, st.ink, 0.18),
+        tint,
+        wash * a,
+        [0., 0.29, 0.17][st.look] * a,
+        st.ink,
     );
-    for i in 0..len.ceil() as u32 {
-        let (x1, y1) = point(i as f32);
-        let (x2, y2) = point((i as f32 + 1.).min(len));
-        p.line(x1, y1, x2, y2, t, st.accent);
-        p.round(x1 - t * 0.5, y1 - t * 0.5, t, t, t * 0.5, st.accent);
+}
+
+pub(crate) fn ring(p: &Paint, st: Style, x: f32, y: f32, r: f32, thickness: f32, fraction: f32) {
+    let t = fraction.clamp(0., 1.);
+    p.arc(x, y, r, 1., thickness, mix(st.surface, st.ink, 0.18));
+    if t == 0. {
+        return;
     }
-    let (x1, y1) = point(len);
-    if st.glow {
-        p.alpha(x1 - 7., y1 - 7., 14., 14., 7., st.accent, 0.20);
+    let (sx, sy) = (t * TAU).sin_cos();
+    let end = (x + r * sx, y - r * sy);
+    p.arc(x, y, r, t, thickness, st.accent);
+    for (cx, cy) in [(x, y - r), end] {
+        let d = thickness * 0.5;
+        p.round(cx - d, cy - d, thickness, thickness, d, st.accent);
     }
-    p.round(x1 - 3.5, y1 - 3.5, 7., 7., 3.5, st.accent);
 }
 
 pub(crate) fn progress(p: &Paint, st: Style, x: f32, y: f32, width: f32, fraction: f32) {
     let amount = fraction.clamp(0., 1.) * width;
     if st.look == 2 {
-        let cells = (width / 9.).round().max(1.) as usize;
+        let cells = (width / 8.).round().max(1.) as usize;
         let cell = (width + 2.) / cells as f32;
         for j in 0..cells {
             let d = j as f32 * cell;
+            let h = if j % 5 == 0 { 10. } else { 7. };
             let color = if d < amount {
                 st.accent
             } else {
                 mix(st.surface, st.ink, 0.22)
             };
-            p.round(x + d, y - 4., cell - 2., 8., 1., color);
+            p.round(x + d, y - h / 2., cell - 2., h, 0.7, color);
         }
     } else {
         let t = if st.look == 0 { 2. } else { 5. };
@@ -201,6 +113,42 @@ pub(crate) fn progress(p: &Paint, st: Style, x: f32, y: f32, width: f32, fractio
         if amount > 0. {
             p.round(x, y - t * 0.5, amount, t, t * 0.5, st.accent);
         }
+    }
+}
+
+// Label, state and hover controls share the top line on the taller widgets.
+fn heading(p: &mut Paint, st: Style, label: &str, detail: &str) {
+    // Small vector symbols keep their shape on machines without icon fonts.
+    let c = st.accent;
+    if label == "FOCUS" {
+        p.outline(22., 20., 14., 14., 7., 1.7, c);
+        p.round(26., 16., 6., 2., 1., c);
+        p.line(29., 27., 32., 23., 1.7, c);
+        p.round(27.5, 25.5, 3., 3., 1.5, c);
+    } else {
+        for row in [22., 30.] {
+            p.round(22., row - 1.5, 3., 3., 1.5, c);
+            p.round(28., row - 1., 10., 2., 1., c);
+        }
+    }
+    p.tracked(
+        "Segoe UI", label, 46., 14., 63., 24., 12., 700, 2., st.ink, -1,
+    );
+    if !detail.is_empty() {
+        p.alpha(115., 20., 1., 12., 0., st.ink, 0.35);
+        p.tracked(
+            "Segoe UI",
+            detail,
+            128.,
+            14.,
+            153.,
+            24.,
+            13.,
+            500,
+            0.,
+            mix(st.ink, st.surface, 0.20),
+            -1,
+        );
     }
 }
 
@@ -217,9 +165,10 @@ fn focus(p: &mut Paint, st: Style, s: &Session) {
     } else {
         ("Paused", "Resume")
     };
-    header(p, st, "FOCUS", state);
     let face = st.typeface();
     let spacing = st.tracking as f32;
+    let soft = mix(st.ink, st.surface, 0.24);
+    heading(p, st, "FOCUS", state);
     let goal = if s.goal.is_empty() {
         "Set a study goal"
     } else {
@@ -230,49 +179,110 @@ fn focus(p: &mut Paint, st: Style, s: &Session) {
         goal,
         22.,
         43.,
-        277.,
-        36.,
+        275.,
+        35.,
         20.,
         st.weight,
         spacing * 0.15,
         st.ink,
         -1,
     );
-    glyph(p, '\u{e70f}', 319., 61., 18., st.ink);
+    p.alpha(305., 47., 27., 27., 13.5, st.ink, 0.08);
+    glyph(p, '\u{e70f}', 318.5, 60.5, 16., st.ink);
     let time = format!("{:02}:{:02}", remain / 60, remain % 60);
+    let pct = format!("{}%", (duration - remain) * 100 / duration);
     match st.look {
         0 => {
             p.tracked(
-                face, &time, 17., 75., 320., 99., 78., st.weight, spacing, st.ink, 0,
+                face, &time, 22., 77., 310., 94., 84., st.weight, spacing, st.ink, 0,
             );
-            progress(p, st, 22., 182., 310., elapsed);
-            p.round(18. + elapsed * 310., 178., 8., 8., 4., st.accent);
+            progress(p, st, 22., 181., 310., elapsed);
+            let x = 22. + 310. * elapsed;
+            p.poly(
+                &[(x, 175.), (x + 6., 181.), (x, 187.), (x - 6., 181.)],
+                st.accent,
+            );
         }
         1 => {
-            ring(p, st, 69., 134., 41., elapsed);
-            let percent = format!("{}%", (elapsed * 100.).floor() as i32);
+            // A minute dial for progress and a separate, large remaining time.
+            let (x, y) = (74., 136.);
+            for k in 0..40 {
+                let (dx, dy) = (k as f32 * TAU / 40.).sin_cos();
+                let d = if k % 5 == 0 { 44. } else { 47. };
+                p.line(
+                    x + dx * d,
+                    y + dy * d,
+                    x + dx * 50.,
+                    y + dy * 50.,
+                    1.45,
+                    if k % 5 == 0 {
+                        soft
+                    } else {
+                        mix(st.surface, st.ink, 0.32)
+                    },
+                );
+            }
+            ring(p, st, x, y, 36., 6., elapsed);
+            let (sx, sy) = (elapsed * TAU).sin_cos();
+            let (u, v) = (x + 36. * sx, y - 36. * sy);
+            p.round(u - 5., v - 5., 10., 10., 5., st.accent);
+            p.round(u - 2., v - 2., 4., 4., 2., readable(st.accent));
             p.tracked(
-                face, &percent, 31., 117., 76., 34., 19., st.weight, 0., st.ink, 0,
+                face,
+                &pct,
+                x - 28.,
+                y - 14.,
+                56.,
+                28.,
+                20.,
+                st.weight,
+                0.,
+                st.ink,
+                0,
             );
             p.tracked(
-                face, &time, 122., 90., 211., 87., 61., st.weight, spacing, st.ink, 0,
+                face, &time, 141., 93., 191., 63., 66., st.weight, spacing, st.ink, 0,
+            );
+            p.tracked(
+                "Segoe UI",
+                "REMAINING",
+                141.,
+                159.,
+                191.,
+                23.,
+                11.,
+                600,
+                2.4,
+                soft,
+                0,
             );
         }
         _ => {
             p.tracked(
-                face, &time, 18., 78., 226., 84., 62., st.weight, spacing, st.ink, -1,
+                face, &time, 22., 80., 217., 80., 69., st.weight, spacing, st.ink, -1,
             );
-            p.text("ELAPSED", 248., 95., 84., 19., 11., 700, st.ink, 1);
-            let percent = format!("{}%", (elapsed * 100.).floor() as i32);
             p.tracked(
-                face, &percent, 248., 111., 84., 36., 24., st.weight, 0., st.ink, 1,
+                "Segoe UI", "ELAPSED", 245., 93., 87., 19., 11., 600, 1.5, soft, 1,
             );
-            progress(p, st, 22., 176., 310., elapsed);
+            p.tracked(
+                face, &pct, 245., 113., 87., 33., 25., st.weight, 0., st.ink, 1,
+            );
+            progress(p, st, 22., 177., 310., elapsed);
         }
     }
-    let r = (st.radius * 0.6).min(20.);
-    p.alpha(19., 202., 127., 40., r, st.ink, 0.10);
-    p.text("−", 19., 202., 36., 40., 21., 500, st.ink, 0);
+    let r = (st.radius * 0.66).min(20.);
+    p.alpha(19., 202., 127., 40., r, st.ink, 0.09);
+    for (x, plus, enabled) in [(37., false, s.minutes > 5), (128., true, s.minutes < 180)] {
+        let color = if enabled {
+            st.ink
+        } else {
+            mix(st.surface, st.ink, 0.4)
+        };
+        p.round(x - 6., 221., 12., 2., 1., color);
+        if plus {
+            p.round(x - 1., 216., 2., 12., 1., color);
+        }
+    }
     p.text(
         &format!("{}m", s.minutes),
         55.,
@@ -284,146 +294,183 @@ fn focus(p: &mut Paint, st: Style, s: &Session) {
         st.ink,
         0,
     );
-    p.text("+", 110., 202., 36., 40., 21., 500, st.ink, 0);
     p.round(155., 202., 102., 40., r, st.accent);
-    p.text(
-        action,
-        155.,
-        202.,
-        102.,
-        40.,
-        16.,
-        600,
-        readable(st.accent),
-        0,
-    );
-    p.alpha(265., 202., 67., 40., r, st.ink, 0.10);
+    let on = readable(st.accent);
+    if s.running() && remain > 0 {
+        for x in [172., 178.] {
+            p.round(x, 216., 3., 12., 1., on);
+        }
+    } else {
+        p.poly(&[(172., 215.5), (182., 222.), (172., 228.5)], on);
+    }
+    p.text(action, 185., 202., 66., 40., 15., 600, on, 0);
+    p.alpha(265., 202., 67., 40., r, st.ink, 0.09);
     p.text("Reset", 265., 202., 67., 40., 15., 600, st.ink, 0);
 }
 
+fn tick(p: &Paint, x: f32, y: f32, c: u32) {
+    p.line(x - 4.6, y - 0.5, x - 1., y + 3.1, 2., c);
+    p.line(x - 1.9, y + 3.1, x + 5., y - 3.7, 2., c);
+}
+
+// An empty notebook, using the same accent as the live checklist.
+fn notebook(p: &Paint, st: Style) {
+    p.alpha(134., 118., 86., 86., 43., st.accent, 0.12);
+    p.round(153., 133., 48., 56., 7., mix(st.surface, st.ink, 0.8));
+    for x in [165., 189.] {
+        p.round(x - 2., 128., 4., 11., 2., st.accent);
+    }
+    for j in 0..3 {
+        let y = 148. + j as f32 * 11.;
+        p.round(161., y, 4., 4., 2., st.surface);
+        p.round(170., y + 1., 22. - j as f32 * 4., 2., 1., st.surface);
+    }
+    p.round(185., 170., 28., 28., 14., st.accent);
+    tick(p, 199., 184., readable(st.accent));
+}
+
+const FIRST_ROW: f32 = 91.;
+const ROW_HEIGHT: f32 = 33.;
+const REMOVE_X: f32 = 299.;
 fn tasks(p: &mut Paint, st: Style, s: &Session, hover: bool) {
     let count = s.tasks.iter().filter(|(_, done)| *done).count();
     let total = s.tasks.len();
     let done = count as f32 / total.max(1) as f32;
-    let face = st.typeface();
-    let muted = mix(st.surface, st.ink, 0.75);
-    header(
-        p,
-        st,
-        "TODAY",
-        if count == total && total > 0 {
-            "All done"
-        } else {
-            ""
-        },
+    let muted = mix(st.surface, st.ink, 0.69);
+    let tm = unsafe { GetLocalTime() };
+    let date = format!(
+        "{} {} {}",
+        DAYS[tm.wDayOfWeek as usize],
+        tm.wDay,
+        MONTHS[tm.wMonth as usize - 1]
     );
+    let summary = match total - count {
+        _ if total == 0 => "".to_owned(),
+        0 => "All done".to_owned(),
+        n => format!("{n} left"),
+    };
+    heading(p, st, "TASKS", &summary);
     p.tracked(
-        face,
-        "Daily tasks",
-        20.,
-        40.,
-        204.,
+        st.typeface(),
+        &date,
+        22.,
+        38.,
+        202.,
         42.,
-        29.,
+        28.,
         st.weight,
-        st.tracking as f32 * 0.55,
+        st.tracking as f32 * 0.4,
         st.ink,
         -1,
     );
-    let n = format!("{count} / {total}");
-    let count_width = if st.look == 1 { 61. } else { 105. };
-    p.tracked(
-        face,
-        &n,
-        226.,
-        44.,
-        count_width,
-        34.,
-        18.,
-        st.weight,
-        0.,
-        st.ink,
-        1,
-    );
-    if st.look == 1 {
-        ring(p, st, 315., 61., 14., done);
-    } else {
-        progress(p, st, 22., 86., 309., done);
-    }
-    if total == 0 {
-        // Small hand-drawn ruled sheet for the empty state.
-        let x = 154.;
-        let y = 136.;
-        p.alpha(x, y, 46., 54., 8., st.ink, 0.08);
-        p.outline(x, y, 46., 54., 8., 1.4, muted);
-        for j in 0..3 {
-            let cy = y + 14. + j as f32 * 13.;
-            p.round(x + 18., cy - 1., 19. - j as f32 * 3., 2., 1., muted);
-            p.round(x + 8., cy - 2., 4., 4., 2., st.accent);
-        }
-        p.round(x + 29., y + 36., 24., 24., 12., st.accent);
-        glyph(p, '\u{e73e}', x + 41., y + 48., 16., readable(st.accent));
-        p.text("No tasks yet", 20., 204., 314., 32., 17., 500, st.ink, 0);
-    }
-    for (i, (text, checked)) in s.tasks.iter().take(6).enumerate() {
-        let y = 91. + i as f32 * 33.;
-        let r = match st.look {
-            0 => 4.,
-            1 => 8.,
-            _ => 2.,
-        };
-        if *checked {
-            p.round(22., y + 8., 16., 16., r, st.accent);
-            glyph(p, '\u{e73e}', 30., y + 16., 14., readable(st.accent));
+    if total > 0 {
+        let glass = st.look == 1;
+        let right = if glass { 284. } else { 332. };
+        p.tracked(
+            st.typeface(),
+            &format!("{count} / {total}"),
+            230.,
+            42.,
+            right - 230.,
+            34.,
+            17.,
+            st.weight,
+            0.,
+            st.ink,
+            1,
+        );
+        if glass {
+            ring(p, st, 314., 59., 15., 4., done);
         } else {
-            p.outline(22., y + 8., 16., 16., r, 1.45, muted);
+            progress(p, st, 22., 84., 309., done);
+        }
+    } else {
+        notebook(p, st);
+        p.text("No tasks yet", 20., 208., 314., 30., 18., 600, st.ink, 0);
+        p.text(
+            "Add up to six for today",
+            20.,
+            238.,
+            314.,
+            24.,
+            14.,
+            400,
+            muted,
+            0,
+        );
+    }
+    let next = s.tasks.iter().position(|(_, checked)| !*checked);
+    for (i, (text, checked)) in s.tasks.iter().enumerate().take(6) {
+        let y = FIRST_ROW + i as f32 * ROW_HEIGHT;
+        let cy = y + 16.;
+        let r = [4., 8., 2.][st.look];
+        let current = Some(i) == next;
+        if current && st.look == 1 {
+            p.alpha(14., y + 0.5, 326., 31., 10., st.accent, 0.135);
+        }
+        if *checked {
+            p.round(22., cy - 8., 16., 16., r, st.accent);
+            tick(p, 30., cy, readable(st.accent));
+        } else {
+            p.outline(
+                22.,
+                cy - 8.,
+                16.,
+                16.,
+                r,
+                1.6,
+                if current { st.accent } else { muted },
+            );
         }
         p.tracked(
-            face,
+            st.typeface(),
             text,
-            50.,
+            51.,
             y,
-            247.,
+            REMOVE_X - 54.,
             32.,
             16.,
-            st.weight.min(600),
+            if current {
+                st.weight.clamp(500, 700)
+            } else {
+                st.weight.min(500)
+            },
             0.,
             if *checked { muted } else { st.ink },
             -1,
         );
         if hover {
-            glyph(p, '\u{e711}', 319., y + 16., 15., muted);
+            glyph(p, '\u{e711}', 319., cy, 14., muted);
         }
-        if st.look == 0 && i + 1 < total {
-            p.alpha(50., y + 32., 248., 1., 0., st.ink, 0.11);
+        if st.look != 1 && i + 1 < total {
+            p.alpha(51., y + 32., 279., 1., 0., st.ink, 0.10);
         }
     }
-    let more = total < 6;
-    p.alpha(
-        20.,
-        297.,
-        314.,
-        36.,
-        (st.radius * 0.6).min(18.),
-        st.accent,
-        if more { 0.20 } else { 0.09 },
-    );
-    p.text(
-        if more {
-            "+   Add task"
-        } else {
-            "Six tasks   ·   × to remove"
-        },
-        20.,
-        297.,
-        314.,
-        36.,
-        15.,
-        600,
-        st.ink,
-        0,
-    );
+    if total < 6 {
+        let r = (st.radius * 0.65).min(18.);
+        p.alpha(20., 297., 314., 36., r, st.accent, 0.20);
+        p.round(134., 314., 12., 2., 1., st.ink);
+        p.round(139., 309., 2., 12., 1., st.ink);
+        p.text("Add task", 153., 297., 70., 36., 15., 600, st.ink, 0);
+    } else {
+        p.text(
+            "List full   ·   Remove a task to add another",
+            20.,
+            297.,
+            314.,
+            36.,
+            13.,
+            500,
+            muted,
+            0,
+        );
+    }
 }
+
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 fn system(p: &mut Paint, st: Style, use24: bool) {
     let tm = unsafe { GetLocalTime() };
@@ -433,74 +480,81 @@ fn system(p: &mut Paint, st: Style, use24: bool) {
         (tm.wHour + 11) % 12 + 1
     };
     let time = format!("{hour:02}:{:02}", tm.wMinute);
-    let ram = crate::telemetry::memory();
-    let pct = crate::telemetry::label(ram, "%");
+    let date = format!(
+        "{} {} {}",
+        DAYS[tm.wDayOfWeek as usize],
+        tm.wDay,
+        MONTHS[tm.wMonth as usize - 1]
+    );
+    let ram = crate::telemetry::memory_status();
+    let pct = crate::telemetry::label(ram.map(|v| v.load), "%");
     let font = st.typeface();
-    let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][tm.wDayOfWeek as usize];
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ][tm.wMonth as usize - 1];
-    let meridiem = if use24 {
+    let muted = mix(st.surface, st.ink, 0.78);
+    let period = if use24 {
         ""
     } else if tm.wHour < 12 {
-        "  ·  AM"
+        "  AM"
     } else {
-        "  ·  PM"
+        "  PM"
     };
-    let stamp = format!("{} {} {}{meridiem}", day, tm.wDay, month);
-    header(p, st, "SYSTEM", "");
-    let glass = st.look == 1;
-    let y = if glass { 42. } else { 34. };
+    let left = 19.;
+    p.tracked(
+        "Segoe UI",
+        &format!("{date}{period}"),
+        left,
+        14.,
+        136.,
+        20.,
+        13.,
+        600,
+        0.6,
+        muted,
+        -1,
+    );
     p.tracked(
         font,
         &time,
-        20.,
-        y,
-        142.,
-        54.,
-        42.,
+        left,
+        37.,
+        131.,
+        56.,
+        46.,
         st.weight,
         st.tracking as f32,
         st.ink,
         -1,
     );
-    p.text(
-        &stamp,
-        22.,
-        y + 50.,
-        143.,
-        24.,
-        13.,
-        500,
-        mix(st.surface, st.ink, 0.78),
-        -1,
+    let capacity = ram.map_or_else(
+        || "Memory unavailable".to_owned(),
+        |m| format!("{:.1} / {:.1} GB", m.used_gb, m.total_gb),
     );
-    if glass {
-        if let Some(v) = ram {
-            ring(p, st, 222., 76., 38., v / 100.);
-        }
-        p.text("RAM", 191., 54., 62., 18., 11., 700, st.ink, 0);
+    if st.look == 1 {
         p.tracked(
-            font, &pct, 191., 70., 62., 30., 21., st.weight, 0., st.ink, 0,
+            "Segoe UI", &capacity, left, 94., 147., 22., 13., 500, 0., muted, -1,
+        );
+        if let Some(m) = ram {
+            ring(p, st, 221., 77., 39., 7., m.load / 100.);
+        }
+        p.tracked(
+            "Segoe UI", "RAM", 191., 53., 60., 16., 10., 700, 1.3, muted, 0,
+        );
+        p.tracked(
+            font, &pct, 191., 71., 60., 28., 23., st.weight, 0., st.ink, 0,
         );
     } else {
-        p.text("RAM", 176., 44., 87., 21., 12., 700, st.ink, 1);
+        p.alpha(157., 30., 1., 60., 0., st.ink, 0.17);
         p.tracked(
-            font,
-            &pct,
-            166.,
-            63.,
-            97.,
-            34.,
-            26.,
-            st.weight,
-            st.tracking as f32 * 0.4,
-            st.ink,
-            1,
+            "Segoe UI", "RAM", 174., 34., 90., 17., 11., 700, 1.5, muted, -1,
         );
-        if let Some(v) = ram {
-            progress(p, st, 22., 113., 241., v / 100.);
+        p.tracked(
+            font, &pct, 174., 51., 90., 39., 29., st.weight, 0., st.ink, -1,
+        );
+        if let Some(m) = ram {
+            progress(p, st, left, 108., 112., m.load / 100.);
         }
+        p.tracked(
+            "Segoe UI", &capacity, 140., 97., 126., 22., 13., 500, 0., muted, 1,
+        );
     }
 }
 
@@ -510,7 +564,7 @@ pub fn draw(p: &mut Paint, t: &Theme, i: usize, s: &Session, hover: bool) {
     if i == 0 {
         crate::clock::draw(p, st, t.use24, hover);
     } else if i == 3 {
-        crate::hud::draw(p, t);
+        crate::hud::draw_widget(p, t, hover);
     } else {
         surface(p, st, w, h);
         match i {
@@ -560,9 +614,13 @@ pub fn click(i: usize, x: f32, y: f32, s: &mut Session) {
                 s.add(&t)
             }
         }
-        2 if (91.0..289.).contains(&y) => {
-            let n = ((y - 91.) / 33.) as usize;
-            if x >= 299. { s.remove(n) } else { s.check(n) }
+        2 if (FIRST_ROW..FIRST_ROW + ROW_HEIGHT * 6.).contains(&y) => {
+            let n = ((y - FIRST_ROW) / ROW_HEIGHT) as usize;
+            if x >= REMOVE_X {
+                s.remove(n)
+            } else {
+                s.check(n)
+            }
         }
         _ => {}
     }

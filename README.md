@@ -1,12 +1,20 @@
 # Forge UI
 
-**0.5.0 · Native Windows desktop studio · Rust**
+**0.5.5 development build · Native Windows desktop studio · Rust**
 
 Build a desktop around the way you use it. Start with a photograph, try a profile, or pair a changing landscape with a set of floating widgets. Studio, the widgets and wallpaper playback can run independently.
 
 ![Desktop studio with Ember Ridge and a clock](docs/studio.png)
 
-## New in 0.5
+## Widget update in 0.5.5
+
+![Glass widgets on the Aurora wallpaper with example study tasks](docs/widgets.png)
+
+Try **Designer** to compare the new clock faces and study controls. The timer shows progress and the checklist highlights the first unfinished task. The System widget shows physical memory in use alongside total capacity. The Gaming panel uses the selected style for its meters.
+
+The widget sizes and data format are unchanged. This development build uses the same settings folder as 0.5.0. Stop any live 0.5.0 widgets and close the previous Studio before opening this build so Windows uses the updated renderer.
+
+## Designer
 
 ![Designer showing three visual approaches to the same clock](docs/designer.png)
 
@@ -14,11 +22,11 @@ Choose **Designer** to style one of the five widgets. The first launch opens thi
 
 | Style | Clock | Other widgets |
 | --- | --- | --- |
-| Editorial | Framed weekday, large numerals and a fine date line | Open spacing and progress rules |
-| Glass | Tinted translucent panel and weekly calendar | Ring gauges, translucent surfaces and highlighted edges |
-| Instrument | Analogue minute and hour hands with a digital readout | Segmented meters and compact labels |
+| Editorial | Large numerals beside a landscape that changes with local time | Open spacing and progress rules |
+| Glass | Tinted panel and a full Monday-first month calendar | Ring gauges, translucent surfaces and highlighted edges |
+| Instrument | Analogue dial, digital time and a 24-hour progress scale | Segmented meters and compact labels |
 
-Glass uses layered transparency and drawn highlights. It does not blur windows underneath. The clock updates on minute changes.
+Glass uses layered transparency and drawn highlights. It does not blur windows underneath. The clock updates on minute changes. The landscape uses a stylised 06:00–18:00 day and a moon at night.
 
 - **Typeface** cycles through ten suggestions. **Installed fonts** opens the Windows picker for another family. Set weight and letter spacing separately. Windows can substitute the nearest weight a family supports. The theme stores font names and does not bundle or install fonts.
 - **Accent, Text and Surface** accept a swatch, a six-digit hex value or a colour from the + button. **Reset colour** returns that role to automatic mode. Opacity affects the background. A zero-opacity surface has no visible corners to round.
@@ -32,7 +40,7 @@ Text colour uses a small local brightness map of the selected picture and the ex
 
 ## Start here
 
-Open `Application\ForgeUI-0.5.exe` on Windows x64. If you downloaded a release, extract the entire Windows archive first. Leave `PresentMon` next to the executable for FPS support. The app includes eight 2560 × 1440 wallpapers and needs no Python or Rust installation. The Forge development executable is unsigned.
+Open `Application\ForgeUI-0.5.5.exe` on Windows x64. If you downloaded a release, extract the entire Windows archive first. Leave `PresentMon` next to the executable for FPS support. The app includes eight 2560 × 1440 wallpapers and needs no Python or Rust installation. The Forge development executable is unsigned.
 
 Automatic playback respects the Windows animation preference. The launch sequence assembles **FORGE UI** from rotating cubes. A line of light closes the seams before ten seconds of type transitions. Click or press **Esc** to skip it. Use **Settings** to replay or disable it.
 
@@ -88,7 +96,7 @@ Use current stable Rust with the 2024 edition on Windows x64. MSVC builds need V
 cargo fmt --check
 cargo test --release --locked
 .\tools\package.ps1
-.\Application\ForgeUI-0.5.exe --skip
+.\Application\ForgeUI-0.5.5.exe --skip
 ```
 
 The packaging script builds the release, verifies the bundled helper and copies the application, helper, notices and quick-start guide to `Application`. Plain `cargo build --release --locked` produces `target\release\forge-ui.exe` by default. Copy `vendor\PresentMon` next to this binary when running a bare release build.

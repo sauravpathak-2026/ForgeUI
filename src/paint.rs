@@ -171,6 +171,82 @@ impl Paint {
                 .DrawRoundedRectangle(&rr(x, y, w, h, r), self.color(c, 1.), t, None)
         }
     }
+    // One continuous wash and edge instead of stacking dozens of translucent fills.
+    // Paint directly to the rounded geometry so corners stay transparent at any DPI.
+    pub fn tint_panel(&self, w: f32, h: f32, r: f32, tint: u32, opacity: f32, edge: f32, ink: u32) {
+        unsafe {
+            if opacity > 0. {
+                let stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.,
+                        color: rgba(tint, opacity),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.68,
+                        color: rgba(tint, 0.),
+                    },
+                ];
+                if let Ok(collection) = self.rt.CreateGradientStopCollection(
+                    &stops,
+                    D2D1_GAMMA_2_2,
+                    D2D1_EXTEND_MODE_CLAMP,
+                ) && let Ok(brush) = self.rt.CreateLinearGradientBrush(
+                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: v(0., 0.),
+                        endPoint: v(w, h),
+                    },
+                    None,
+                    &collection,
+                ) {
+                    self.rt.FillRoundedRectangle(&rr(0., 0., w, h, r), &brush);
+                }
+            }
+            if edge > 0. {
+                self.rt.DrawRoundedRectangle(
+                    &rr(0.6, 0.6, w - 1.2, h - 1.2, (r - 0.6).max(0.)),
+                    self.color(ink, edge),
+                    1.2,
+                    None,
+                );
+            }
+        }
+    }
+    // A single path keeps round gauges smooth without a draw call for each degree.
+    pub fn arc(&self, x: f32, y: f32, r: f32, turn: f32, thickness: f32, c: u32) {
+        if turn <= 0. {
+            return;
+        }
+        if turn >= 1. {
+            self.outline(x - r, y - r, r * 2., r * 2., r, thickness, c);
+            return;
+        }
+        unsafe {
+            let Ok(g) = self.f.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(s) = g.Open() else { return };
+            let (sin, cos) = (std::f32::consts::TAU * turn).sin_cos();
+            s.BeginFigure(v(x, y - r), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddArc(&D2D1_ARC_SEGMENT {
+                point: v(x + r * sin, y - r * cos),
+                size: D2D_SIZE_F {
+                    width: r,
+                    height: r,
+                },
+                rotationAngle: 0.,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: if turn > 0.5 {
+                    D2D1_ARC_SIZE_LARGE
+                } else {
+                    D2D1_ARC_SIZE_SMALL
+                },
+            });
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            if s.Close().is_ok() {
+                self.rt.DrawGeometry(&g, self.color(c, 1.), thickness, None);
+            }
+        }
+    }
     pub fn line(&self, x: f32, y: f32, u: f32, vv: f32, t: f32, c: u32) {
         unsafe {
             self.rt
