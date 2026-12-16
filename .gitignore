@@ -1,0 +1,13 @@
+/target/
+/dist/
+/work/
+*.pdb
+*.tmp
+.vscode/
+.DS_Store
+__pycache__/
+*.pyc
+*.obj
+*.log
+
+/Application/

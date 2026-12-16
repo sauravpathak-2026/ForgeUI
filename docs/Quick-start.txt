@@ -1,0 +1,58 @@
+FORGE UI    /    0.5.0
+Windows x64
+
+Open ForgeUI-0.5.exe. Keep PresentMon beside it in its own folder for FPS capture.
+Click or press Esc to skip the intro. Replay or disable it in Settings.
+
+DESIGNER
+The first launch opens Designer. Select a widget and compare Editorial, Glass
+and Instrument. Use the arrows beside the picture name to try another image.
+This changes the draft only. Click Installed fonts for more typefaces.
+Choose Accent, Text or Surface. Select a swatch, use + for the colour picker
+or click the hex value. Reset colour restores the automatic setting.
+Style all copies the look, font, colour and lighting to the other widgets.
+Their individual opacity, positions and on/off switches stay unchanged.
+Reset layer removes the style overrides. Ctrl+Z and Ctrl+Y undo and redo
+up to 40 draft changes during this session.
+
+Enable widget includes a hidden widget in the draft. Use Widgets to arrange
+and resize. Show widgets publishes all enabled layers. Save theme keeps a copy
+of the draft in My themes. Apply desktop also changes the Windows background.
+
+In Personalize, Auto chooses a new accent from each selected picture. Selecting
+a swatch locks the accent. Click Locked to turn Auto back on. Widget-specific
+colours take priority. Text contrast follows the draft wallpaper and position.
+A running slideshow keeps the published widget colours.
+
+GAMING
+Open Gaming, choose FPS, Compact or Panel and select Launch HUD.
+Move the preview or pick a corner. Launch again to publish changes.
+Compact shows FPS, GPU use and GPU temperature. Panel also shows CPU and RAM.
+The HUD is pinned and click-through by default. Reopen Forge UI and use
+Stop at the lower left to close it. Launch HUD replaces any live widgets.
+To combine the HUD with other widgets, use Widgets and Show widgets.
+
+In a windowed or borderless game, allow a few seconds for FPS to appear.
+FPS measures submitted frames for the foreground process. The studio preview
+only runs the hardware sensors. A dash means no recent reading. N/A means
+frame capture could not start. The Intel PresentMon helper requires access
+to Windows performance tracing. Forge does not request elevated access.
+Exclusive fullscreen may hide the overlay.
+
+WALLPAPERS
+Open Slideshow. Select pictures in order or import several with Ctrl or Shift.
+Choose 10 or 15 seconds, then Start slideshow and confirm. It continues after
+Studio closes. Select Stop slideshow to keep the last picture. Undo wallpaper
+restores the earlier static picture and fit. Keep the original files available.
+
+STUDY AND WORK
+Choose a profile and open Widgets. Select Show widgets. Click the timer goal
+or add daily tasks on the desktop. Right-click an interactive widget for Studio.
+
+Studio saves locally in %LOCALAPPDATA%\ForgeUI\v0.5. The first launch copies
+previous drafts, imports and tasks. If the old 0.4 widgets are running, Forge
+offers to switch versions when you publish. The previous files stay available.
+Windows settings change only on request.
+The Forge development binary is unsigned. The bundled Intel helper and its
+licence notices are in PresentMon. No additional language runtime is needed.
+
