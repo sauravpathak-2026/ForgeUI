@@ -1,11 +1,13 @@
 //! Editable drafts and published widget layouts are deliberately independent.
 use crate::desktop::Fit;
-use image::{DynamicImage, GenericImageView, ImageReader};
+use image::{DynamicImage, GenericImageView};
+#[path = "library.rs"]
+mod library;
+pub use library::ImportJob;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 pub const BUILTINS: usize = WALLS.len();
 pub const TITLES: [&str; 8] = [
@@ -29,7 +31,8 @@ pub const WALLS: [&[u8]; 8] = [
     include_bytes!("../assets/walls/orbital.jpg"),
 ];
 pub const COLORS: [u32; 6] = [0xff874c, 0xf2bf67, 0x63d3b6, 0x7cafff, 0xad96ff, 0xff96b7];
-pub const FONTS: [&str; 10] = [
+// The first ten indices belong to the 0.5.0/0.5.5 theme format. Append only.
+pub const FONTS: [&str; 22] = [
     "Segoe UI",
     "Georgia",
     "Bahnschrift",
@@ -40,6 +43,18 @@ pub const FONTS: [&str; 10] = [
     "Verdana",
     "Times New Roman",
     "Arial",
+    "Bodoni Moda",
+    "Space Grotesk",
+    "Outfit",
+    "Space Mono",
+    "Fraunces",
+    "Jost",
+    "Manrope",
+    "DM Sans",
+    "Nunito Sans",
+    "IBM Plex Sans",
+    "Source Sans 3",
+    "Inter",
 ];
 pub const WIDGETS: [&str; 5] = [
     "Clock",
@@ -69,6 +84,9 @@ pub struct Theme {
     pub wall: usize,
     pub accent: u32,
     pub fit: Fit,
+    // Position along the cropped axis for Fill. 500 preserves legacy centring.
+    #[serde(default = "centred")]
+    pub focus: u16,
     pub dim: u8,
     pub glow: bool,
     pub font: usize,
@@ -84,6 +102,9 @@ fn read_widgets<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<[Placemen
     }
     list.try_into()
         .map_err(|_| serde::de::Error::custom("Unknown widget layout"))
+}
+fn centred() -> u16 {
+    500
 }
 fn interval() -> u32 {
     15
@@ -121,9 +142,10 @@ impl Default for Theme {
             wall: 0,
             accent: COLORS[0],
             fit: Fit::Fill,
+            focus: centred(),
             dim: 0,
             glow: true,
-            font: 1,
+            font: 11,
             widgets,
             use24: true,
         }
@@ -151,6 +173,7 @@ impl Theme {
         self.hud.style = self.hud.style.min(2);
         self.hud.opacity = self.hud.opacity.clamp(10, 100);
         self.interval = if self.interval == 10 { 10 } else { 15 };
+        self.focus = self.focus.min(1000);
         self.dim = self.dim.min(80);
         self.font %= FONTS.len();
         self.design.clean();
@@ -168,10 +191,17 @@ impl Theme {
             _ => 0,
         }
     }
+    pub fn anchor(&self) -> f32 {
+        if self.fit == Fit::Fill {
+            self.focus.min(1000) as f32 / 1000.
+        } else {
+            0.5
+        }
+    }
     pub fn preset(i: usize) -> Self {
         let mut t = Self::default();
         t.pick([0, 1, 3, 7][i]);
-        t.font = [1, 0, 2, 2][i];
+        t.font = [10, 12, 15, 13][i];
         if i == 2 {
             t.choose_look(0, 2);
         }
@@ -190,6 +220,9 @@ impl Theme {
         t
     }
     pub fn pick(&mut self, wall: usize) {
+        if self.wall != wall {
+            self.focus = centred();
+        }
         self.wall = wall;
         self.design.scene = None;
         if self.design.linked {
@@ -202,6 +235,10 @@ pub struct Custom {
     pub name: String,
     pub id: String,
     pub accent: u32,
+    #[serde(default)]
+    digest: String,
+    #[serde(default)]
+    pub link: Option<PathBuf>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -309,51 +346,6 @@ impl Studio {
             self.images[i - BUILTINS].id.clone()
         }
     }
-    pub fn import(&mut self, dir: &Path, path: &Path) -> Result<(), String> {
-        let mut r = ImageReader::open(path)
-            .and_then(|r| r.with_guessed_format())
-            .map_err(|e| e.to_string())?;
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(320 * 1024 * 1024);
-        limits.max_image_width = Some(16384);
-        limits.max_image_height = Some(16384);
-        r.limits(limits);
-        let mut decoder = r.into_decoder().map_err(|e| e.to_string())?;
-        use image::ImageDecoder;
-        let (w, h) = decoder.dimensions();
-        if u64::from(w) * u64::from(h) > 50_000_000 {
-            return Err("Select a picture under 50 megapixels.".into());
-        }
-        let orient = decoder.orientation().ok();
-        let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-        if let Some(o) = orient {
-            img.apply_orientation(o)
-        }
-        let id = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            .to_string();
-        let scene = crate::design::Scene::from_image(&img);
-        let accent = scene.palette.accent;
-        let name = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .chars()
-            .take(32)
-            .collect();
-        if img.width() > 5120 || img.height() > 5120 {
-            img = img.thumbnail(5120, 5120)
-        }
-        img.to_rgb8()
-            .save(dir.join(format!("{id}.png")))
-            .map_err(|e| e.to_string())?;
-        self.images.push(Custom { name, id, accent });
-        self.select(BUILTINS - 1 + self.images.len());
-        self.theme.attach(scene);
-        Ok(())
-    }
     pub fn resolve_design(&mut self, dir: &Path, screen: (f32, f32)) {
         self.theme.design.screen = screen;
         if self.theme.design.scene.is_none()
@@ -366,7 +358,11 @@ impl Studio {
         if i < BUILTINS {
             image::load_from_memory(WALLS[i])
         } else {
-            image::open(dir.join(format!("{}.png", self.source(i))))
+            return self
+                .images
+                .get(i - BUILTINS)
+                .ok_or("Image not found")?
+                .image(dir);
         }
         .map_err(|e| e.to_string())
     }
@@ -377,9 +373,15 @@ impl Studio {
         i: usize,
         large: bool,
     ) -> Option<String> {
-        let k = format!("{i}-{large}");
+        let k = format!("{}-{large}", self.source(i));
         if !p.has(&k) {
-            let mut img = self.image(dir, i).ok()?;
+            let mut img = if !large && i >= BUILTINS {
+                image::open(self.images[i - BUILTINS].thumbnail(dir))
+                    .ok()
+                    .or_else(|| self.image(dir, i).ok())?
+            } else {
+                self.image(dir, i).ok()?
+            };
             let max = if large { 1440 } else { 400 };
             let (w, h) = img.dimensions();
             if w > max || h > max {
@@ -395,17 +397,36 @@ impl Studio {
     }
     pub fn render(&self, dir: &Path, index: usize) -> Result<PathBuf, String> {
         let t = &self.theme;
+        let custom = if index >= BUILTINS {
+            Some(self.images.get(index - BUILTINS).ok_or("Image not found")?)
+        } else {
+            None
+        };
         let key = self.source(index);
-        // No filtering needed at zero dim. Keep imported PNGs in place and
-        // extract the original JPEG bytes once for each bundled picture.
-        if t.dim == 0 {
-            if index >= BUILTINS {
-                let path = dir.join(format!("{key}.png"));
-                return path
-                    .is_file()
-                    .then_some(path)
-                    .ok_or_else(|| "The imported picture is missing.".into());
-            }
+        // Windows centres Fill, so an off-centre draft needs its own immutable
+        // render at the primary display's aspect. Other playlist entries keep
+        // their own full sources. Include geometry in the render cache key.
+        let pan = index == t.wall && t.anchor() != 0.5;
+        let (sw, sh) = t.design.screen;
+        let key = if pan {
+            format!("{key}-{}x{}-p{}", sw as u32, sh as u32, t.focus)
+        } else {
+            key
+        };
+        // Use an immutable render for linked pictures, even at zero dim.
+        // A disconnected or replaced original must never silently change the desktop.
+        if t.dim == 0
+            && !pan
+            && let Some(item) = custom
+            && item.digest.is_empty()
+        {
+            let path = dir.join(format!("{key}.png"));
+            return path
+                .is_file()
+                .then_some(path)
+                .ok_or_else(|| "The imported picture is missing.".into());
+        }
+        if t.dim == 0 && !pan && custom.is_none() {
             let path = dir.join(format!("wall-{key}.jpg"));
             if !path.is_file() {
                 let tmp = dir.join(format!("{}.tmp", std::process::id()));
@@ -417,9 +438,20 @@ impl Studio {
         }
         let path = dir.join(format!("wall-{key}-{}.png", t.dim));
         if path.is_file() {
+            if let Some(item) = custom {
+                item.open_original(dir)?;
+            }
             return Ok(path);
         }
-        let mut img = self.image(dir, index)?.to_rgb8();
+        let mut original = self.image(dir, index)?;
+        if pan {
+            let (w, h) = original.dimensions();
+            let cw = ((h as f32 * sw / sh).round() as u32).clamp(1, w);
+            let ch = ((w as f32 * sh / sw).round() as u32).clamp(1, h);
+            let offset = |overflow: u32| (overflow as f32 * t.anchor()).round() as u32;
+            original = original.crop_imm(offset(w - cw), offset(h - ch), cw, ch);
+        }
+        let mut img = original.into_rgb8();
         if t.dim != 0 {
             for v in img.as_mut() {
                 *v = (*v as u16 * (100 - t.dim as u16) / 100) as u8
@@ -435,6 +467,78 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn v055_draft_saved_theme_and_live_layout_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("forge-v055-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let picture = dir.join("1337.png");
+        image::RgbImage::from_pixel(16, 12, image::Rgb([80, 90, 110]))
+            .save(&picture)
+            .unwrap();
+        let pixels = fs::read(&picture).unwrap();
+
+        // Existing v0.5 data has no image digest, link, crop or paired typeface.
+        let active = serde_json::json!({
+            "wall": 8, "fit": "Fill", "dim": 0, "glow": true, "use24": false,
+            "font": 9, "accent": 12345, "rotation": [8, 2], "interval": 10,
+            "design": {
+                "linked": false,
+                "layers": [{"font": 1, "look": 2}, {"family": "Candara"}, {}, {}, {}]
+            },
+            "widgets": [
+                {"enabled": true, "x": 0.2, "y": 0.6, "pin": true, "scale": 1.2},
+                {"enabled": true, "x": 0.5, "y": 0.1, "pin": false, "scale": 1.0},
+                {"enabled": false, "x": 0.8, "y": 0.4, "pin": true, "scale": 1.0},
+                {"enabled": false, "x": 0.9, "y": 0.1, "pin": true, "scale": 1.0},
+                {"enabled": false, "x": 0.1, "y": 0.1, "pin": false, "scale": 0.8}
+            ]
+        });
+        let mut saved = active.clone();
+        saved["font"] = 8.into();
+        let mut published = active.clone();
+        published["widgets"][0]["x"] = 0.75.into();
+        let draft = serde_json::json!({
+            "theme": active, "saved": [["Reading", saved]], "intro": false,
+            "images": [{"name": "Mountains", "id": "1337", "accent": 54321}]
+        });
+        write(&dir.join("studio.json"), &draft).unwrap();
+        write(&dir.join("live.json"), &published).unwrap();
+        Studio::migrate(&dir).unwrap();
+        let mut studio = Studio::open(&dir).unwrap();
+        let live = Theme::load_live(&dir).unwrap();
+        studio.resolve_design(&dir, (1920., 1080.));
+        assert!(studio.theme.design.scene.is_some());
+        assert_eq!(studio.theme.accent, 12345);
+        assert_eq!(studio.output(&dir).unwrap(), picture);
+        assert_eq!(studio.theme.rotation, [8, 2]);
+        assert_eq!(studio.theme.widgets[0].x, 0.2);
+        assert_eq!(live.widgets[0].x, 0.75);
+        assert_eq!(studio.theme.style(2).typeface(), "Arial");
+        let (name, saved) = &studio.saved[0];
+        assert_eq!(name, "Reading");
+        assert_eq!(saved.style(2).typeface(), "Times New Roman");
+        for layout in [&studio.theme, saved, &live] {
+            assert_eq!(layout.anchor(), 0.5);
+            assert_eq!(layout.style(0).typeface(), "Georgia");
+            assert_eq!(layout.style(1).typeface(), "Candara");
+            assert_eq!(studio.title(layout.wall), "Mountains");
+        }
+
+        studio.save(&dir).unwrap();
+        assert_eq!(Theme::load_live(&dir).unwrap(), live);
+        live.save_live(&dir).unwrap();
+        let reopened = Studio::open(&dir).unwrap();
+        assert_eq!(reopened.theme, studio.theme);
+        assert_eq!(reopened.saved, studio.saved);
+        assert!(!reopened.intro);
+        assert_eq!(Theme::load_live(&dir).unwrap(), live);
+        assert_eq!(fs::read(reopened.output(&dir).unwrap()).unwrap(), pixels);
+        for name in ["studio.json", "live.json", "1337.png"] {
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn legacy_import_is_non_destructive_and_idempotent() {
         let root = std::env::temp_dir().join(format!("forge-import-{}", std::process::id()));

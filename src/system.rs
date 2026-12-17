@@ -66,6 +66,80 @@ pub fn choose(h: HWND) -> Vec<PathBuf> {
     }
     files
 }
+/// Let the Windows shell handle network locations, long paths and keyboard navigation.
+pub fn choose_folder(owner: HWND) -> Result<Option<PathBuf>, String> {
+    use windows::{
+        Win32::{
+            Foundation::{ERROR_CANCELLED, HWND as Window},
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+            UI::Shell::{
+                FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
+                IFileOpenDialog, SIGDN_FILESYSPATH,
+            },
+        },
+        core::{HRESULT, w},
+    };
+    fn pick(owner: HWND) -> windows::core::Result<PathBuf> {
+        unsafe {
+            let picker: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            picker.SetOptions(
+                picker.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT,
+            )?;
+            picker.SetTitle(w!("Choose a wallpaper folder"))?;
+            picker.Show(Some(Window(owner)))?;
+            let ptr = picker.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = PathBuf::from(std::ffi::OsString::from_wide(ptr.as_wide()));
+            CoTaskMemFree(Some(ptr.0.cast()));
+            Ok(path)
+        }
+    }
+    match pick(owner) {
+        Ok(path) => Ok(Some(path)),
+        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
+        Err(e) => Err(format!("Unable to open this folder: {e}")),
+    }
+}
+
+pub fn link_folders(owner: HWND) -> Option<bool> {
+    let choice = unsafe {
+        MessageBoxW(
+            owner,
+            w!(
+                "Link the pictures in the selected folders?\n\nYes — Keep originals in place to save space. They must stay available. Add the folder again to pick up new images.\n\nNo — Copy the originals into the local library for offline use.\n\nOnly pictures directly in each folder are included. Individually selected files are always copied."
+            ),
+            w!("Add folders to ForgeUI"),
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2,
+        )
+    };
+    match choice {
+        IDYES => Some(true),
+        IDNO => Some(false),
+        _ => None,
+    }
+}
+
+/// Consumes the HDROP from WM_DROPFILES and returns owned paths.
+pub fn dropped_files(hdrop: usize) -> Vec<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+    let mut paths = Vec::new();
+    unsafe {
+        let drop = hdrop as HDROP;
+        let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
+        for i in 0..count {
+            let len = DragQueryFileW(drop, i, null_mut(), 0);
+            let mut name = vec![0u16; len as usize + 1];
+            if len > 0 && DragQueryFileW(drop, i, name.as_mut_ptr(), len + 1) == len {
+                paths.push(PathBuf::from(std::ffi::OsString::from_wide(
+                    &name[..len as usize],
+                )));
+            }
+        }
+        DragFinish(drop);
+    }
+    paths
+}
+
 pub fn open_windows() -> Result<(), String> {
     let r = unsafe {
         ShellExecuteW(
@@ -197,12 +271,33 @@ pub fn pick_color(owner: HWND, color: u32, swatches: [u32; 6]) -> Option<u32> {
 
 /// Only offer closing the previous release during a user-initiated publication.
 /// Opening a draft or browsing the designer never touches an existing runtime.
-pub struct Handoff(HWND);
+pub struct Handoff {
+    legacy: HWND,
+    previous: HWND,
+}
 impl Handoff {
     pub fn prepare(owner: HWND, dir: &Path) -> Result<Option<Self>, String> {
+        let previous = unsafe { FindWindowW(w!("ForgeRuntime05"), w!("Forge UI")) };
+        let previous = if !previous.is_null()
+            && unsafe { GetWindowLongPtrW(previous, GWLP_USERDATA) } == 0
+        {
+            if !confirm(
+                owner,
+                "Update running widgets?",
+                "An earlier ForgeUI version is showing widgets. Restart them with this version and your new layout? Your sign-in settings will stay unchanged.",
+            ) {
+                return Ok(None);
+            }
+            previous
+        } else {
+            null_mut()
+        };
         let old = unsafe { FindWindowW(w!("ForgeRuntime04"), w!("Forge UI")) };
         if old.is_null() {
-            return Ok(Some(Self(old)));
+            return Ok(Some(Self {
+                legacy: old,
+                previous,
+            }));
         }
         if !confirm(
             owner,
@@ -220,11 +315,30 @@ impl Handoff {
                 crate::session::Session::load(&legacy)?.save(dir)?;
             }
         }
-        Ok(Some(Self(old)))
+        Ok(Some(Self {
+            legacy: old,
+            previous,
+        }))
     }
     pub fn publish(self, dir: &Path, t: &Theme) -> Result<(), String> {
+        // The 0.5 family has a single shared host. Wait for the old instance
+        // to exit before launching the replacement under that same class.
+        if !self.previous.is_null() && host() == self.previous {
+            if unsafe { PostMessageW(self.previous, WM_CLOSE, 0, 0) } == 0 {
+                return Err("Could not stop the previous widget runtime.".into());
+            }
+            for _ in 0..100 {
+                if host() != self.previous {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if host() == self.previous {
+                return Err("The previous widgets are still closing. Try again shortly.".into());
+            }
+        }
         publish(dir, t)?;
-        if !self.0.is_null() {
+        if !self.legacy.is_null() {
             // A failed launch must leave the old widgets available.
             for _ in 0..50 {
                 if live() {
@@ -238,8 +352,8 @@ impl Handoff {
                 );
             }
             unsafe {
-                if self.0 == FindWindowW(w!("ForgeRuntime04"), w!("Forge UI")) {
-                    PostMessageW(self.0, WM_CLOSE, 0, 0);
+                if self.legacy == FindWindowW(w!("ForgeRuntime04"), w!("Forge UI")) {
+                    PostMessageW(self.legacy, WM_CLOSE, 0, 0);
                 }
             }
         }

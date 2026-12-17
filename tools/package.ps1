@@ -25,9 +25,11 @@ try {
             }
         }
     }
-    Copy-Item -LiteralPath $bin -Destination (Join-Path $app.FullName 'ForgeUI-0.5.5.exe') -Force
-    Copy-Item -LiteralPath '.\docs\Quick-start.txt' -Destination (Join-Path $app.FullName 'Quick-start-0.5.5.txt') -Force
-    Write-Output (Join-Path $app.FullName 'ForgeUI-0.5.5.exe')
+    $fonts = New-Item -ItemType Directory -Path (Join-Path $app.FullName 'Fonts') -Force
+    Copy-Item -Path '.\assets\fonts\*-OFL.txt' -Destination $fonts.FullName -Force
+    Copy-Item -LiteralPath $bin -Destination (Join-Path $app.FullName 'ForgeUI-0.5.7.exe') -Force
+    Copy-Item -LiteralPath '.\docs\Quick-start.txt' -Destination (Join-Path $app.FullName 'Quick-start-0.5.7.txt') -Force
+    Write-Output (Join-Path $app.FullName 'ForgeUI-0.5.7.exe')
 } finally {
     Pop-Location
 }

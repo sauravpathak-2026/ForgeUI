@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! Forge UI 0.5. Studio and runtime are independent processes in one binary.
+//! ForgeUI. Studio and runtime are independent processes in one binary.
 mod clock;
 mod design;
 mod desktop;
@@ -133,33 +133,25 @@ unsafe extern "system" fn procedure(hwnd: HWND, m: u32, a: WPARAM, b: LPARAM) ->
         }
     }
 }
-fn opening(p: &mut Paint, width: f32, height: f32, t: f32) {
-    intro::draw(p, width, height, t);
-    if t > intro::DURATION - 0.32 {
-        p.alpha(
-            0.,
-            0.,
-            width,
-            height,
-            0.,
-            0x111215,
-            ((t - intro::DURATION + 0.32) / 0.32).clamp(0., 1.),
-        );
-    }
-}
 fn snapshot(dir: &Path) -> Result<(), String> {
     let mut ui = StudioWindow::open(dir.to_owned(), true)?;
     if std::env::var_os("FORGE_INTRO_FRAMES").is_some() {
         for n in 0..(intro::DURATION * 30.).ceil() as usize {
             let t = n as f32 / 30.;
             paint::snapshot(&dir.join(format!("frame-{n:03}.png")), 1280, 820, |p| {
-                opening(p, 1280., 820., t)
+                if t >= intro::REVEAL {
+                    ui.draw(p, 1280., 820., false);
+                }
+                intro::draw(p, 1280., 820., t)
             })
             .map_err(|e| e.to_string())?;
         }
     }
-    for i in [8, 20, 33, 44, 68, 98, 140] {
+    for i in [2, 4, 6, 8, 10, 12, 15] {
         paint::snapshot(&dir.join(format!("intro-{i}.png")), 1280, 820, |p| {
+            if i as f32 / 10. >= intro::REVEAL {
+                ui.draw(p, 1280., 820., false);
+            }
             intro::draw(p, 1280., 820., i as f32 / 10.)
         })
         .map_err(|e| e.to_string())?;
@@ -248,7 +240,7 @@ fn snapshot(dir: &Path) -> Result<(), String> {
     }
     ui.data.theme = model::Theme::default();
 
-    for i in [0, 3, 2, 4, 1, 6, 5] {
+    for i in [0, 3, 2, 4, 1, 8, 6, 5] {
         ui.page = i;
         if i == 1 {
             ui.data.theme = model::Theme::preset(1);
@@ -285,6 +277,32 @@ fn snapshot(dir: &Path) -> Result<(), String> {
             ui.draw(p, 1280., 820., false)
         })
         .map_err(|e| e.to_string())?;
+        if i == 1 {
+            ui.workspace.gallery_open = true;
+            paint::snapshot(&dir.join("gallery.png"), 1280, 820, |p| {
+                ui.draw(p, 1280., 820., false)
+            })
+            .map_err(|e| e.to_string())?;
+            ui.workspace.gallery_open = false;
+        }
+        if i == 0 {
+            ui.act(null_mut(), Action::Types)?;
+            paint::snapshot(&dir.join("typefaces.png"), 1280, 820, |p| {
+                ui.draw(p, 1280., 820., false)
+            })
+            .map_err(|e| e.to_string())?;
+            ui.close_overlay();
+            ui.act(null_mut(), Action::Review)?;
+            paint::snapshot(&dir.join("apply.png"), 1280, 820, |p| {
+                ui.draw(p, 1280., 820., false)
+            })
+            .map_err(|e| e.to_string())?;
+            ui.close_overlay();
+            paint::snapshot(&dir.join("portrait.png"), 1260, 1010, |p| {
+                ui.draw(p, 1260., 1010., false)
+            })
+            .map_err(|e| e.to_string())?;
+        }
         if i == 5 {
             for style in [0, 2] {
                 ui.data.theme.hud.style = style;
@@ -318,7 +336,7 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
         model::Studio::migrate(&dir)?;
         let mut ui = StudioWindow::open(dir, false)?;
         if first_open {
-            ui.page = 7;
+            ui.page = 0;
             ui.data.save(&ui.dir)?;
         }
         let mut monitor = telemetry::Monitor::default();
@@ -343,9 +361,9 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
             .min(GetDpiForSystem() as f32 / 96. * 1.07);
         let (mut w, mut h) = ((1280. * factor) as i32, (820. * factor) as i32);
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_ACCEPTFILES,
             CLASS,
-            w!("Forge UI 0.5   •   Desktop studio"),
+            w!("ForgeUI 0.5.7   •   Desktop studio"),
             WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
             work.left + (sw - w) / 2,
             work.top + (sh - h) / 2,
@@ -385,8 +403,9 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
         SetTimer(hwnd, 1, if splash.is_some() { 16 } else { 500 }, None);
         let mut drag: Option<(usize, f32, f32)> = None;
         let mut press = Action::None;
+        let mut pan_start = (0., 0., 0.);
         let mut last = Instant::now();
-        let mut fade: Option<Instant> = None;
+
         ShowWindow(hwnd, SW_SHOWNORMAL);
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -398,6 +417,8 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
                 WM_KEYDOWN
                     if matches!(msg.wParam, 89 | 90)
                         && GetKeyState(VK_CONTROL as i32) < 0
+                        && press == Action::None
+                        && !ui.workspace.comparing
                         && splash.is_none() =>
                 {
                     let redo = msg.wParam == 89 || GetKeyState(VK_SHIFT as i32) < 0;
@@ -416,22 +437,57 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
                     if splash.take().is_some() {
                         SetTimer(hwnd, 1, 500, None);
                     } else {
-                        ui.preview = false;
-                        ui.message.clear();
+                        ui.escape();
                     }
+                }
+                WM_DROPFILES => {
+                    let files = system::dropped_files(msg.wParam);
+                    if let Err(e) = ui.import_files(hwnd, files) {
+                        system::message(hwnd, &e);
+                    }
+                }
+                WM_KEYDOWN
+                    if msg.wParam == 32
+                        && splash.is_none()
+                        && press == Action::None
+                        && ui.can_compare() =>
+                {
+                    ui.workspace.comparing = true
+                }
+                WM_KEYUP if msg.wParam == 32 && press != Action::Compare => {
+                    ui.workspace.comparing = false
+                }
+                WM_KEYDOWN
+                    if msg.wParam == 122
+                        && splash.is_none()
+                        && (msg.lParam & (1 << 30)) == 0
+                        && press == Action::None
+                        && (ui.can_compare() || ui.preview) =>
+                {
+                    ui.workspace.comparing = false;
+                    ui.preview = !ui.preview;
+                }
+                WM_KEYDOWN if splash.is_some() => {
+                    splash = None;
+                    SetTimer(hwnd, 1, 500, None);
                 }
                 WM_TIMER => {
                     let live = system::live();
-                    dirty = splash.is_some()
-                        || fade.is_some()
-                        || ui.dissolve.is_some()
-                        || ui.live != live;
+                    dirty = splash.is_some() || ui.dissolve.is_some() || ui.live != live;
+                    if ui.busy() {
+                        dirty = true;
+                        if let Err(e) = ui.poll_import() {
+                            system::message(hwnd, &e);
+                        }
+                    }
                     ui.live = live;
                     let enabled = splash.is_none()
                         && IsIconic(hwnd) == 0
                         && (ui.page == 5
                             || (ui.page == 7 && ui.selected == 3)
-                            || ((ui.page <= 1 || ui.preview) && ui.data.theme.widgets[3].enabled));
+                            || (ui.page == 1 && ui.workspace.gallery_open)
+                            || ((ui.page <= 1 || ui.page == 8 || ui.preview)
+                                && ui.data.theme.widgets[3].enabled));
                     if monitor.update(enabled, false) {
                         if ui.history.len() >= 32 {
                             ui.history.pop_front();
@@ -470,6 +526,7 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
                     }
                 }
                 ENTER => {
+                    ui.workspace.comparing = false;
                     ui.live = system::live();
                     if let Ok(s) = session::Session::load(&ui.dir) {
                         ui.session = s;
@@ -481,7 +538,21 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
                     } else if !ui.preview && y < 49. && x > ww - 138. {
                         PostMessageW(hwnd, CONTROLS, ((ww - x) / 46.) as usize, 0);
                     } else {
+                        if ui.workspace.comparing {
+                            continue;
+                        }
                         press = ui.hit(x, y);
+                        if press == Action::Compare {
+                            ui.workspace.comparing = true;
+                        }
+                        if press == Action::Reframe {
+                            ui.begin_move();
+                            pan_start = (x, y, ui.data.theme.anchor());
+                        }
+                        if press == Action::DimSlider {
+                            ui.begin_move();
+                            ui.dim_at(x);
+                        }
                         if let Action::Move(i) = press {
                             ui.begin_move();
                             drag = Some((i, x, y))
@@ -490,7 +561,11 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
                     }
                 }
                 WM_MOUSEMOVE => {
-                    if let Some((i, l, t)) = drag {
+                    if press == Action::Reframe && GetCapture() == hwnd {
+                        ui.reframe(pan_start, x, y);
+                    } else if press == Action::DimSlider && GetCapture() == hwnd {
+                        ui.dim_at(x);
+                    } else if let Some((i, l, t)) = drag {
                         if GetCapture() == hwnd {
                             ui.move_widget(i, x - l, y - t);
                             drag = Some((i, x, y));
@@ -513,10 +588,14 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
                 WM_LBUTTONUP => {
                     if GetCapture() == hwnd {
                         ReleaseCapture();
+                        ui.workspace.comparing = false;
                         let moving = drag.take().is_some();
                         let a = press;
                         press = Action::None;
-                        if moving || a == ui.hit(x, y) {
+                        if moving
+                            || matches!(a, Action::DimSlider | Action::Reframe)
+                            || a == ui.hit(x, y)
+                        {
                             if a == Action::Replay {
                                 splash = Some(Instant::now());
                                 SetTimer(hwnd, 1, 16, None);
@@ -575,29 +654,23 @@ fn open(dir: PathBuf, skip: bool) -> Result<(), String> {
             p.begin(scale);
             if let Some(start) = splash {
                 let t = start.elapsed().as_secs_f32();
-                opening(&mut p, width, height, t);
+                if t >= intro::REVEAL {
+                    ui.draw(&mut p, width, height, IsZoomed(hwnd) != 0);
+                }
+                intro::draw(&mut p, width, height, t);
                 if t >= intro::DURATION {
                     splash = None;
-                    fade = Some(Instant::now());
+                    SetTimer(hwnd, 1, 500, None);
                     PostMessageW(hwnd, FRAME, 0, 0);
                 }
             } else {
                 let blending = ui.dissolve.is_some();
-                if ui.page > 1 {
+                if ui.page != 0 || ui.preview || ui.workspace.comparing {
                     ui.dissolve = None;
                 }
                 ui.draw(&mut p, width, height, IsZoomed(hwnd) != 0);
-                if blending && ui.dissolve.is_none() && fade.is_none() {
+                if blending && ui.dissolve.is_none() {
                     SetTimer(hwnd, 1, 500, None);
-                }
-                if let Some(t) = fade {
-                    let amount = t.elapsed().as_secs_f32() / 0.48;
-                    if amount >= 1. {
-                        fade = None;
-                        SetTimer(hwnd, 1, 500, None);
-                    } else {
-                        p.alpha(0., 0., width, height, 0., 0x111215, (1. - amount).powi(2));
-                    }
                 }
             }
             if p.end().is_err() {

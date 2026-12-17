@@ -422,8 +422,11 @@ impl StudioWindow {
         self.icon(p, x + 21., 279., '\u{e76b}', Action::Edit(Edit::Font(-1)));
         self.icon(p, x + 259., 279., '\u{e76c}', Action::Edit(Edit::Font(1)));
         let font = style.typeface();
-        self.zone(x + 40., 260., 200., 38., Action::Edit(Edit::Browse));
-        p.tracked(font, font, x + 42., 261., 196., 36., 18., 500, 0., WHITE, 0);
+        if self.zone(x + 40., 260., 200., 38., Types) {
+            p.round(x + 40., 260., 200., 38., 7., HOVER);
+        }
+        p.tracked(font, font, x + 40., 261., 176., 36., 17., 500, 0., WHITE, 0);
+        glyph(p, '\u{e70d}', x + 224., 279., 14., DIM);
         for (name, v, y, less, more) in [
             (
                 "Weight",

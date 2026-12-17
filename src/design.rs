@@ -13,6 +13,7 @@ pub const LOOKS: [&str; 3] = ["Editorial", "Glass", "Instrument"];
 pub struct Layer {
     pub look: Option<usize>,
     pub font: Option<usize>,
+    pub support_font: Option<usize>,
     pub family: Option<String>,
     pub weight: Option<u16>,
     pub tracking: Option<i32>,
@@ -28,13 +29,14 @@ impl Layer {
         let k = look.min(2);
         Self {
             look: Some(k),
-            font: Some([1, 0, 2][k]),
+            font: Some([10, 12, 13][k]),
             ..Default::default()
         }
     }
     fn clean(&mut self) {
         self.look = self.look.filter(|i| *i < LOOKS.len());
         self.font = self.font.filter(|i| *i < FONTS.len());
+        self.support_font = self.support_font.filter(|i| *i < FONTS.len());
         self.family = self
             .family
             .take()
@@ -56,6 +58,7 @@ impl Layer {
 pub struct Style<'a> {
     pub look: usize,
     pub font: usize,
+    support_font: Option<usize>,
     family: Option<&'a str>,
     pub weight: u16,
     pub tracking: i32,
@@ -67,6 +70,11 @@ pub struct Style<'a> {
     pub radius: f32,
 }
 impl<'a> Style<'a> {
+    pub fn support(self) -> &'static str {
+        self.support_font
+            .and_then(|i| FONTS.get(i).copied())
+            .unwrap_or_else(|| crate::paint::fonts::paired(self.typeface()))
+    }
     pub fn typeface(self) -> &'a str {
         self.family.unwrap_or(FONTS[self.font])
     }
@@ -77,7 +85,7 @@ const NY: usize = 24;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     pub palette: Palette,
-    aspect: f32,
+    pub(crate) aspect: f32,
     // Small brightness grid for text contrast. No source image is opened by the widget host.
     light: Vec<u8>,
 }
@@ -109,8 +117,9 @@ impl Scene {
             for col in 0..9 {
                 let u = pos.x * (1. - dw) + dw * (col as f32 + 0.5) / 9.;
                 let v = pos.y * (1. - dh) + dh * (row as f32 + 0.5) / 5.;
-                let x = (u - 0.5) / rw + 0.5;
-                let y = (v - 0.5) / rh + 0.5;
+                let anchor = t.anchor();
+                let x = (u - anchor) / rw + anchor;
+                let y = (v - anchor) / rh + anchor;
                 if (0.0..1.).contains(&x) && (0.0..1.).contains(&y) {
                     let idx = (y * NY as f32) as usize * NX + (x * NX as f32) as usize;
                     total += self.light.get(idx).copied().unwrap_or_default() as u32;
@@ -206,6 +215,7 @@ impl Theme {
         Style {
             look,
             font: l.font.unwrap_or(self.font).min(FONTS.len() - 1),
+            support_font: l.support_font,
             family: l.family.as_deref(),
             weight: l.weight.unwrap_or([400, 600, 500][look]),
             tracking: l.tracking.unwrap_or([1, -1, 1][look]),
@@ -263,6 +273,21 @@ mod tests {
             ..Layer::default()
         };
         assert!(t.style(0).ink < 0x333333);
+    }
+
+    #[test]
+    fn date_can_override_the_default_pair_without_changing_the_clock() {
+        let mut t = Theme::default();
+        assert_eq!(t.style(0).typeface(), "Space Grotesk");
+        assert_eq!(t.style(0).support(), "DM Sans");
+        t.design.layers[0].support_font = Some(19);
+        assert_eq!(t.style(0).support(), "IBM Plex Sans");
+        assert_eq!(t.style(0).typeface(), "Space Grotesk");
+        assert_eq!(t.style(1).support(), "DM Sans");
+        let legacy: Layer = serde_json::from_str(r#"{"font":1}"#).unwrap();
+        t.design.layers[0] = legacy;
+        assert_eq!(t.style(0).typeface(), "Georgia");
+        assert_eq!(t.style(0).support(), "Segoe UI");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 mod designer;
+mod workspace;
 use crate::{
     desktop, dialog,
     model::*,
@@ -9,6 +10,9 @@ use crate::{
 use designer::{Designer, Edit};
 use std::{path::PathBuf, time::Instant};
 use windows_sys::Win32::Foundation::HWND;
+#[cfg(test)]
+pub(crate) use workspace::tests::verify_surfaces as test_surfaces;
+use workspace::{Overlay, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -33,6 +37,24 @@ pub enum Action {
     Wall(usize),
     Gallery(i32),
     Choose,
+    Folder,
+    Review,
+    Compare,
+    Dismiss,
+    Types,
+    Pair(usize),
+    Support(i32),
+    EditWidget(usize),
+    SetDim,
+    DimSlider,
+    Reframe,
+    Centre,
+    Style(usize),
+    Guides,
+    Blank,
+    AllWidgets,
+    ActiveWidgets,
+    BrowseWidgets,
     Accent(usize),
     CustomAccent,
     Dim(i32),
@@ -77,7 +99,7 @@ const FADE: u32 = 0x878a97;
 const ORANGE: u32 = 0xff854e;
 const LEFT: f32 = 229.;
 const TOP: f32 = 148.;
-const NAV: [&str; 8] = [
+const NAV: [&str; 9] = [
     "Personalize",
     "Widgets",
     "My themes",
@@ -85,10 +107,12 @@ const NAV: [&str; 8] = [
     "Settings",
     "Gaming",
     "Slideshow",
-    "Designer",
+    "Widget designer",
+    "Theme designer",
 ];
-const ICONS: [char; 8] = [
+const ICONS: [char; 9] = [
     '\u{e790}', '\u{eca5}', '\u{e8b7}', '\u{e77b}', '\u{e713}', '\u{e7fc}', '\u{e768}', '\u{e771}',
+    '\u{e8a9}',
 ];
 #[derive(Clone, Copy, Default)]
 pub struct Area(pub f32, pub f32, pub f32, pub f32);
@@ -98,6 +122,7 @@ impl Area {
     }
 }
 pub struct StudioWindow {
+    pub workspace: Workspace,
     pub rotating: bool,
     designer: Designer,
     pub history: std::collections::VecDeque<crate::telemetry::Sample>,
@@ -118,7 +143,7 @@ pub struct StudioWindow {
     pub startup: bool,
     pub session: Session,
     screen: (f32, f32),
-    pub dissolve: Option<(usize, Instant)>,
+    pub dissolve: Option<(usize, f32, Instant)>,
 }
 impl StudioWindow {
     pub fn open(dir: PathBuf, demo: bool) -> Result<Self, String> {
@@ -137,6 +162,7 @@ impl StudioWindow {
         let undo = desktop::can_undo(&dir);
         let session = Session::load(&dir).unwrap_or_default();
         Ok(Self {
+            workspace: Workspace::new(&data.theme),
             designer: Designer::default(),
             rotating: !demo && crate::rotation::running(&dir),
             history: std::collections::VecDeque::new(),
@@ -195,9 +221,9 @@ impl StudioWindow {
         } else {
             0x23242a
         };
-        p.round(x, y, w, 40., 10., bg);
+        p.round(x, y, w, 40., 8., bg);
         if !main {
-            p.outline(x + 0.5, y + 0.5, w - 1., 39., 10., 1., 0x383942)
+            p.outline(x + 0.5, y + 0.5, w - 1., 39., 8., 1., 0x3b3c40)
         }
         let pad = if icon != ' ' {
             glyph(p, icon, x + 21., y + 20., 18., fg);
@@ -258,7 +284,7 @@ impl StudioWindow {
             let y = if i == 4 {
                 h - 176.
             } else {
-                119. + [0., 1., 3., 4., 0., 5., 6., 2.][i] * 45.
+                119. + [0., 1., 4., 5., 0., 6., 7., 2., 3.][i] * 43.
             };
             let active = i == self.page;
             if i == 6 && self.rotating {
@@ -295,21 +321,22 @@ impl StudioWindow {
                 -1,
             );
         }
-        p.rect(22., 443., 151., 1., STROKE);
-        p.text("QUICK ACTIONS", 25., 465., 150., 20., 11., 700, FADE, -1);
+        p.rect(22., 470., 151., 1., STROKE);
+        p.text("QUICK ACTIONS", 25., 480., 150., 20., 11., 700, FADE, -1);
         for (j, (ic, title, a)) in [
-            ('\u{e8b9}', "Import image", Choose),
-            ('\u{e7f4}', "Windows settings", ShowWindows),
+            ('\u{e8b9}', "Add images", Choose),
+            ('\u{e7f4}', "Windows picture", ChooseCurrent),
+            ('\u{e713}', "Windows settings", ShowWindows),
             ('\u{e7a7}', "Undo wallpaper", Undo),
         ]
         .into_iter()
         .enumerate()
         {
-            let y = 494. + j as f32 * 43.;
+            let y = 502. + j as f32 * 33.;
             let valid = a != Undo || self.undo;
-            let over = valid && self.zone(13., y, 171., 39., a);
+            let over = valid && self.zone(13., y, 171., 33., a);
             if over {
-                p.round(13., y, 171., 39., 9., HOVER)
+                p.round(13., y, 171., 33., 9., HOVER)
             }
             let c = if !valid {
                 0x666871
@@ -318,8 +345,8 @@ impl StudioWindow {
             } else {
                 DIM
             };
-            glyph(p, ic, 36., y + 20., 18., c);
-            p.text(title, 56., y, 124., 39., 13.5, 500, c, -1);
+            glyph(p, ic, 36., y + 16.5, 18., c);
+            p.text(title, 56., y, 124., 33., 13.5, 500, c, -1);
         }
         p.rect(22., h - 120., 151., 1., STROKE);
         let hover = self.zone(
@@ -413,37 +440,81 @@ impl StudioWindow {
         p.rect(198., 50., w - 198., 1., 0x26272d);
         let t = [
             "Desktop studio",
-            "Widgets",
+            if self.workspace.gallery_open {
+                "Widget gallery"
+            } else {
+                "Widgets"
+            },
             "My themes",
             "Profiles",
             "Settings",
             "Gaming HUD",
             "Wallpaper rotation",
             "Widget designer",
+            "Theme designer",
         ][self.page];
         p.text(t, LEFT - 1., 73., 338., 50., 32., 650, WHITE, -1);
         if self.page == 7 {
             self.designer_page(p, w, h);
-        } else if self.page <= 1 {
+        } else if self.page == 1 && self.workspace.gallery_open {
+            self.widget_gallery(p, w, h);
+        } else if matches!(self.page, 0 | 1 | 8) {
+            // Context actions stay inside each page. Navigation lives in the rail.
+            match self.page {
+                0 => self.button(
+                    p,
+                    w - 588.,
+                    78.,
+                    132.,
+                    "Compare",
+                    Compare,
+                    false,
+                    '\u{e7b3}',
+                ),
+                1 => self.button(
+                    p,
+                    w - 622.,
+                    78.,
+                    166.,
+                    "Widget gallery",
+                    BrowseWidgets,
+                    false,
+                    '\u{e8a9}',
+                ),
+                _ => self.button(
+                    p,
+                    w - 602.,
+                    78.,
+                    146.,
+                    "New theme",
+                    Blank,
+                    false,
+                    '\u{e710}',
+                ),
+            }
             self.edit_buttons(p, w - 423., 98.);
             self.button(
                 p,
                 w - 351.,
                 78.,
                 142.,
-                "Save theme",
+                if self.page == 8 {
+                    "Save a copy"
+                } else {
+                    "Save theme"
+                },
                 Save,
                 false,
                 '\u{e74e}',
             );
-            if self.page == 0 {
+            if self.page != 1 {
                 self.button(
                     p,
                     w - 197.,
                     78.,
                     167.,
                     "Apply desktop",
-                    Apply,
+                    Review,
                     true,
                     '\u{e73e}',
                 )
@@ -485,6 +556,10 @@ impl StudioWindow {
         } else {
             self.cards(p, w, h)
         }
+        if self.workspace.modal != Overlay::Closed || self.busy() {
+            self.overlay(p, w, h);
+            return;
+        }
         if !self.message.is_empty() {
             let width = (self.message.chars().count() as f32 * 8.4 + 60.).clamp(210., w - 50.);
             p.round((w - width) / 2., h - 70., width, 50., 12., 0xf2eee8);
@@ -503,7 +578,11 @@ impl StudioWindow {
     }
     fn draw_monitor(&mut self, p: &mut Paint) {
         let Area(x, y, w, h) = self.monitor;
-        let mut t = self.data.theme.clone();
+        let mut t = if self.workspace.comparing {
+            self.workspace.reference.clone()
+        } else {
+            self.data.theme.clone()
+        };
         if self.page == 7 && self.preview {
             t.widgets[self.selected].enabled = true;
         }
@@ -526,14 +605,24 @@ impl StudioWindow {
                 );
             }
         }
-        self.wall(p, t.wall, true, self.monitor, 14., t.mode());
-        if let Some((old, start)) = self.dissolve {
+        p.round(x, y, w, h, 14., 0x090a0e);
+        if let Some(id) = self.data.preview(p, &self.dir, t.wall, true) {
+            p.positioned_photo(&id, x, y, w, h, 14., t.mode(), 1., t.anchor());
+            if self.page == 0 && !self.workspace.comparing && self.overflow().is_some() {
+                self.zone(x, y, w, h, Reframe);
+            }
+        } else {
+            p.text("Image unavailable", x, y, w, h, 15., 500, DIM, 0);
+        }
+        if !self.workspace.comparing
+            && let Some((old, anchor, start)) = self.dissolve
+        {
             let k = (start.elapsed().as_secs_f32() / 0.36).min(1.);
             if k >= 1. {
                 self.dissolve = Option::None;
             } else if let Some(key) = self.data.preview(p, &self.dir, old, true) {
                 let opacity = 1. - k * k * (3. - 2. * k);
-                p.photo(&key, x, y, w, h, 14., t.mode(), opacity);
+                p.positioned_photo(&key, x, y, w, h, 14., t.mode(), opacity, anchor);
             }
         }
         if t.dim > 0 {
@@ -550,12 +639,19 @@ impl StudioWindow {
                 .min(h / hh);
             let x1 = x + (w - ww * z).max(1.) * b.x;
             let y1 = y + (h - hh * z).max(1.) * b.y;
-            let hover = self.zone(x1, y1, ww * z, hh * z, Move(i));
+            let hover = !self.workspace.comparing && self.zone(x1, y1, ww * z, hh * z, Move(i));
             p.transform(s * z, x1 * s, y1 * s);
             widget::draw(p, &t, i, &self.session, false);
             p.transform(s, 0., 0.);
-            if hover || self.page == 1 && i == self.selected && !self.preview {
+            if hover || matches!(self.page, 1 | 8) && i == self.selected && !self.preview {
                 p.outline(x1, y1, ww * z, hh * z, 7., 1.4, ORANGE);
+            }
+        }
+        if self.page == 8 && self.workspace.guides {
+            for k in 1..4 {
+                let f = k as f32 / 4.;
+                p.alpha(x + w * f, y, 1., h, 0., 0xffffff, 0.4);
+                p.alpha(x, y + h * f, w, 1., 0., 0xffffff, 0.4);
             }
         }
         if !self.preview {
@@ -569,13 +665,31 @@ impl StudioWindow {
             } else {
                 y + 16.
             };
-            p.alpha(x + 16., badge, 126., 29., 8., 0x121216, 0.76);
-            p.round(x + 28., badge + 11., 7., 7., 4., 0x87dfbb);
+            let badge_width = if self.workspace.comparing { 200. } else { 126. };
+            p.alpha(x + 16., badge, badge_width, 29., 8., 0x121216, 0.76);
+            p.round(
+                x + 28.,
+                badge + 11.,
+                7.,
+                7.,
+                4.,
+                if self.workspace.comparing {
+                    ORANGE
+                } else {
+                    0x87dfbb
+                },
+            );
             p.text(
-                "Live preview",
+                if !self.workspace.comparing {
+                    "Live preview"
+                } else if self.workspace.applied {
+                    "Last applied wallpaper"
+                } else {
+                    "Starting design"
+                },
                 x + 44.,
                 badge,
-                95.,
+                badge_width - 31.,
                 29.,
                 13.,
                 600,
@@ -611,18 +725,28 @@ impl StudioWindow {
         );
         self.button(
             p,
-            LEFT + width - 119.,
+            LEFT + width - 139.,
             y,
-            119.,
-            "Import",
+            139.,
+            "Add images",
             Choose,
             false,
             '\u{e710}',
         );
+        self.button(
+            p,
+            LEFT + width - 282.,
+            y,
+            132.,
+            "Add folder",
+            Folder,
+            false,
+            '\u{e8b7}',
+        );
         let start = self.gallery * 4;
         self.button(
             p,
-            LEFT + width - 360.,
+            LEFT + width - 521.,
             y,
             137.,
             if self.rotating {
@@ -635,8 +759,8 @@ impl StudioWindow {
             '\u{e768}',
         );
         if BUILTINS + self.data.images.len() > 4 {
-            self.icon(p, LEFT + width - 186., y + 20., '\u{e76b}', Gallery(-1));
-            self.icon(p, LEFT + width - 149., y + 20., '\u{e76c}', Gallery(1));
+            self.icon(p, LEFT + width - 347., y + 20., '\u{e76b}', Gallery(-1));
+            self.icon(p, LEFT + width - 310., y + 20., '\u{e76c}', Gallery(1));
         }
         let tw = (width - 42.) / 4.;
         let iy = y + 60.;
@@ -682,6 +806,34 @@ impl StudioWindow {
         self.icon(p, x + 254., 183., '\u{e72c}', Reset);
         p.rect(a, 214., 248., 1., STROKE);
         p.text("Picture fit", a, 230., 248., 24., 14., 600, WHITE, -1);
+        if self.overflow().is_some() {
+            if t.focus == 500 {
+                p.text(
+                    "Drag picture to crop",
+                    a + 90.,
+                    230.,
+                    158.,
+                    24.,
+                    13.,
+                    500,
+                    DIM,
+                    1,
+                );
+            } else {
+                let hover = self.zone(a + 116., 226., 132., 32., Centre);
+                p.text(
+                    "Centre picture",
+                    a + 116.,
+                    230.,
+                    132.,
+                    24.,
+                    13.,
+                    550,
+                    if hover { WHITE } else { ORANGE },
+                    1,
+                );
+            }
+        }
         p.round(a, 265., 248., 39., 9., BG);
         for (i, title) in ["Fill", "Fit", "Stretch"].iter().enumerate() {
             let l = a + 3. + 81. * i as f32;
@@ -705,12 +857,14 @@ impl StudioWindow {
         self.stepper(
             p,
             a,
-            322.,
+            316.,
             "Dim wallpaper",
             &format!("{}%", t.dim),
             Dim(-1),
             Dim(1),
         );
+        self.zone(a + 165., 317., 50., 36., SetDim);
+        self.dim_track(p, a, 365., 248., t.dim);
         p.rect(a, 380., 248., 1., STROKE);
         p.text("Wallpaper palette", a, 390., 150., 30., 14., 600, WHITE, -1);
         let hot = self.zone(a + 151., 388., 98., 33., Linked);
@@ -795,13 +949,21 @@ impl StudioWindow {
             WHITE,
             -1,
         );
-        p.round(a, 517., 248., 40., 8., HOVER);
+        let font_hot = self.zone(a + 40., 517., 168., 40., Types);
+        p.round(
+            a,
+            517.,
+            248.,
+            40.,
+            8.,
+            if font_hot { STROKE } else { HOVER },
+        );
         p.tracked(
             FONTS[t.font],
             FONTS[t.font],
             a + 40.,
             519.,
-            168.,
+            145.,
             36.,
             17.,
             500,
@@ -809,17 +971,23 @@ impl StudioWindow {
             WHITE,
             0,
         );
+        glyph(p, '\u{e70d}', a + 195., 537., 14., DIM);
         self.icon(p, a + 20., 537., '\u{e76b}', Font(-1));
         self.icon(p, a + 228., 537., '\u{e76c}', Font(1));
         self.setting(p, a, 566., "Ambient glow", t.glow, Glow);
         self.setting(p, a, 606., "24-hour clock", t.use24, Format);
+        let edit_label = if self.workspace.layer_focus {
+            format!("Edit {}", WIDGETS[self.selected])
+        } else {
+            "Open widget designer".into()
+        };
         self.button(
             p,
             a,
             651.,
             248.,
-            "Open widget designer",
-            Nav(7),
+            &edit_label,
+            EditWidget(self.selected),
             false,
             '\u{e771}',
         );
@@ -912,6 +1080,21 @@ impl StudioWindow {
             false,
             '\u{e771}',
         );
+        if self.page == 8 {
+            self.icon(p, a + 227., 507., '\u{e72c}', Reset);
+            self.button(
+                p,
+                a,
+                h - 90.,
+                248.,
+                "Change wallpaper",
+                Nav(0),
+                false,
+                '\u{e790}',
+            );
+            self.shared_styles(p, h, width);
+            return;
+        }
         if sel == 3 {
             self.button(
                 p,
@@ -1230,6 +1413,19 @@ impl StudioWindow {
         } else {
             a
         };
+        if self.busy() {
+            return Ok(());
+        }
+        if a == Dismiss {
+            self.workspace.modal = Overlay::Closed;
+            return Ok(());
+        }
+        if self.workspace.modal != Overlay::Closed && matches!(a, UndoEdit | RedoEdit) {
+            return Ok(());
+        }
+        if !matches!(a, Support(_) | None) {
+            self.workspace.modal = Overlay::Closed;
+        }
         let selected = self.selected;
         let before = self
             .designer
@@ -1238,6 +1434,90 @@ impl StudioWindow {
             .unwrap_or_else(|| self.data.theme.clone());
         let mut msg = "";
         match a {
+            Review => {
+                self.workspace.can_restore = desktop::inspect().is_ok();
+                self.workspace.modal = Overlay::Apply;
+                return Ok(());
+            }
+            Types => {
+                self.workspace.modal = Overlay::Fonts;
+                return Ok(());
+            }
+            Compare | Dismiss => return Ok(()),
+            BrowseWidgets => {
+                self.workspace.gallery_open = true;
+                self.workspace.active_only = false;
+                return Ok(());
+            }
+            AllWidgets | ActiveWidgets => {
+                self.workspace.active_only = a == ActiveWidgets;
+                return Ok(());
+            }
+            Guides => {
+                self.workspace.guides ^= true;
+                return Ok(());
+            }
+            Pair(index) => {
+                let t = &mut self.data.theme;
+                let font = crate::paint::fonts::PAIRS[index].1;
+                if self.page == 7 {
+                    let l = &mut t.design.layers[selected];
+                    l.family = Option::None;
+                    l.font = Some(font);
+                    l.support_font = Option::None;
+                } else {
+                    t.font = font;
+                    for l in &mut t.design.layers {
+                        l.font = Option::None;
+                        l.family = Option::None;
+                        l.support_font = Option::None;
+                    }
+                }
+            }
+            Support(delta) => {
+                let t = &mut self.data.theme;
+                let current = t.style(0).support();
+                let idx = FONTS.iter().position(|&f| f == current).unwrap_or(16);
+                t.design.layers[0].support_font =
+                    Some((idx as i32 + delta).rem_euclid(FONTS.len() as i32) as usize);
+            }
+            SetDim => {
+                if let Some(val) = dialog::ask(
+                    "Wallpaper dimming",
+                    "Enter a percentage from 0 to 80",
+                    &self.data.theme.dim.to_string(),
+                    2,
+                ) {
+                    self.data.theme.dim = val
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| *v <= 80)
+                        .ok_or("Use a value from 0 to 80.")?;
+                }
+            }
+            DimSlider | Reframe => {}
+            Centre => self.data.theme.focus = 500,
+            Style(k) => {
+                for i in 0..5 {
+                    self.data.theme.choose_look(i, k)
+                }
+            }
+            Blank => {
+                self.data.theme = Theme::default();
+                for b in &mut self.data.theme.widgets {
+                    b.enabled = false
+                }
+                self.selected = 0;
+                self.gallery = 0;
+            }
+            EditWidget(i) => {
+                self.selected = i;
+                self.page = 7;
+                self.workspace.gallery_open = false;
+                self.designer.role = 0;
+                self.preview = false;
+            }
             UndoEdit | RedoEdit => {
                 self.restore_edit(a == RedoEdit);
                 self.message.clear();
@@ -1263,6 +1543,8 @@ impl StudioWindow {
             }
             Nav(n) => {
                 self.page = n;
+                self.workspace.gallery_open = false;
+                self.workspace.layer_focus = false;
                 if n == 5 {
                     self.selected = 3;
                 } else if n == 7 {
@@ -1339,35 +1621,15 @@ impl StudioWindow {
             }
             Preview => self.preview = true,
             Back => self.preview = false,
-            Choose | ChooseCurrent => {
-                let files = if a == ChooseCurrent {
+            Choose | ChooseCurrent | Folder => {
+                let files = if a == Folder {
+                    choose_folder(h)?.into_iter().collect()
+                } else if a == ChooseCurrent {
                     vec![desktop::current()?]
                 } else {
                     choose(h)
                 };
-                if files.is_empty() {
-                    return Ok(());
-                }
-                let multi = files.len() > 1 || self.page == 6;
-                let mut failed = 0;
-                for path in files {
-                    if self.data.import(&self.dir, &path).is_err() {
-                        failed += 1;
-                        continue;
-                    }
-                    if multi {
-                        self.data.theme.rotation.push(self.data.theme.wall);
-                    }
-                }
-                self.gallery = self.data.theme.wall / 4;
-                self.page = if multi { 6 } else { 0 };
-                msg = if failed > 0 {
-                    "Some pictures could not be imported. Try a smaller JPEG or PNG."
-                } else if multi {
-                    "Pictures added to your slideshow"
-                } else {
-                    "Image added  ·  Accent sampled from your picture"
-                };
+                return self.import_files(h, files);
             }
             Gallery(d) => {
                 let (target, count) = if self.page == 2 {
@@ -1379,9 +1641,15 @@ impl StudioWindow {
             }
             Wall(i) => {
                 if i != self.data.theme.wall && motion_enabled() {
-                    self.dissolve = Some((self.data.theme.wall, Instant::now()));
+                    self.dissolve = Some((
+                        self.data.theme.wall,
+                        self.data.theme.anchor(),
+                        Instant::now(),
+                    ));
                 }
-                self.data.select(i)
+                self.data.select(i);
+                self.workspace.layer_focus = false;
+                self.gallery = i / 4;
             }
             Accent(i) => {
                 if self.page == 5 {
@@ -1437,6 +1705,7 @@ impl StudioWindow {
                     [desktop::Fit::Fill, desktop::Fit::Fit, desktop::Fit::Stretch][i]
             }
             Select(i) | Move(i) => {
+                self.workspace.layer_focus = true;
                 self.selected = i;
                 self.designer.role = 0;
             }
@@ -1450,7 +1719,7 @@ impl StudioWindow {
             }
             Pin => self.data.theme.widgets[selected].pin ^= true,
             Reset => {
-                if self.page == 1 {
+                if matches!(self.page, 1 | 8) {
                     let b = &mut self.data.theme.widgets[selected];
                     let Placement { x, y, .. } = Theme::default().widgets[selected];
                     b.x = x;
@@ -1461,6 +1730,7 @@ impl StudioWindow {
                     t.font = Theme::default().font;
                     t.design.linked = true;
                     t.dim = 0;
+                    t.focus = 500;
                     t.fit = desktop::Fit::Fill;
                     t.use24 = true;
                     let wall = t.wall;
@@ -1551,7 +1821,12 @@ impl StudioWindow {
                 };
                 let path = self.data.output(&self.dir)?;
                 desktop::apply(&path, t.fit, &self.dir)?;
-                self.undo = true;
+                self.undo = desktop::can_undo(&self.dir);
+                self.workspace.applied = true;
+                self.workspace.reference = t.clone();
+                for placement in &mut self.workspace.reference.widgets {
+                    placement.enabled = false;
+                }
                 if a == Apply {
                     (if let Some(switch) = switch {
                         switch.publish(&self.dir, t)
@@ -1559,6 +1834,19 @@ impl StudioWindow {
                         publish(&self.dir, t)
                     })
                     .map_err(|e| format!("Wallpaper applied. Widget error: {e}"))?;
+                    self.workspace.reference = t.clone();
+                } else if self.live
+                    && let Ok(live) = Theme::load_live(&self.dir)
+                {
+                    // Wallpaper-only preserves the separately published widget layout.
+                    let reference = &mut self.workspace.reference;
+                    reference.widgets = live.widgets;
+                    reference.design.layers = live.design.layers;
+                    reference.hud = live.hud;
+                    reference.accent = live.accent;
+                    reference.glow = live.glow;
+                    reference.font = live.font;
+                    reference.use24 = live.use24;
                 }
                 msg = if a == Apply {
                     "Desktop applied"
@@ -1594,12 +1882,10 @@ impl StudioWindow {
                 msg = "Live positions, pins and layer styles loaded";
             }
             Undo => {
-                if confirm(
-                    h,
-                    "Restore wallpaper?",
-                    "This restores your previous static background and picture fit. Widgets will stay as they are.",
-                ) {
+                if confirm(h, "Restore wallpaper?", desktop::undo_prompt(&self.dir)) {
                     desktop::undo(&self.dir)?;
+                    self.workspace.applied = false;
+                    self.workspace.reference = self.data.theme.clone();
                     self.undo = desktop::can_undo(&self.dir);
                     msg = "Previous wallpaper restored";
                 }

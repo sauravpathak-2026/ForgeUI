@@ -7,7 +7,7 @@ use crate::{
 use std::f32::consts::TAU;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-const DAYS: [&str; 7] = [
+pub(crate) const DAYS: [&str; 7] = [
     "SUNDAY",
     "MONDAY",
     "TUESDAY",
@@ -215,7 +215,7 @@ fn editorial(p: &mut Paint, s: Style, t: &Time) {
             continue;
         }
         p.tracked(
-            "Segoe UI",
+            s.support(),
             DAYS[t.weekday],
             65.,
             28. + offset,
@@ -228,7 +228,7 @@ fn editorial(p: &mut Paint, s: Style, t: &Time) {
             -1,
         );
         p.tracked(
-            "Segoe UI",
+            s.support(),
             t.period(),
             274.,
             28. + offset,
@@ -254,7 +254,7 @@ fn editorial(p: &mut Paint, s: Style, t: &Time) {
             -1,
         );
         p.tracked(
-            "Segoe UI",
+            s.support(),
             &date,
             31.,
             174. + offset,
@@ -287,7 +287,7 @@ fn month_grid(t: &Time) -> (usize, usize) {
 
 fn glass(p: &mut Paint, s: Style, t: &Time) {
     p.tracked(
-        "Segoe UI",
+        s.support(),
         DAYS[t.weekday],
         30.,
         36.,
@@ -300,7 +300,7 @@ fn glass(p: &mut Paint, s: Style, t: &Time) {
         -1,
     );
     p.tracked(
-        "Segoe UI",
+        s.support(),
         t.period(),
         209.,
         36.,
@@ -327,7 +327,17 @@ fn glass(p: &mut Paint, s: Style, t: &Time) {
     );
     let date = format!("{} {}  ·  {}", t.day, MONTHS[t.month], t.year);
     p.tracked(
-        "Segoe UI", &date, 30., 163., 225., 32., 15., 600, 1.3, s.ink, -1,
+        s.support(),
+        &date,
+        30.,
+        163.,
+        225.,
+        32.,
+        15.,
+        600,
+        1.3,
+        s.ink,
+        -1,
     );
     p.alpha(273., 32., 1., 166., 0., s.ink, 0.20);
 
@@ -337,7 +347,18 @@ fn glass(p: &mut Paint, s: Style, t: &Time) {
     let step = 144. / rows as f32;
     let column_x = |col: usize| 304. + 30. * col as f32;
     for (col, day) in ["M", "T", "W", "T", "F", "S", "S"].into_iter().enumerate() {
-        p.text(day, column_x(col) - 14., 28., 28., 24., 12., 700, s.ink, 0);
+        p.font(
+            s.support(),
+            day,
+            column_x(col) - 14.,
+            28.,
+            28.,
+            24.,
+            12.,
+            700,
+            s.ink,
+            0,
+        );
     }
     for d in 1..=days {
         let cell = start + d - 1;
@@ -349,7 +370,8 @@ fn glass(p: &mut Paint, s: Style, t: &Time) {
         } else {
             (500, s.ink)
         };
-        p.text(
+        p.font(
+            s.support(),
             &d.to_string(),
             x - 14.,
             y - 12.,
@@ -400,7 +422,7 @@ fn instrument(p: &mut Paint, s: Style, t: &Time) {
     for (i, n) in ["12", "3", "6", "9"].into_iter().enumerate() {
         let (dx, dy) = direction(i as f32 / 4.);
         p.font(
-            "Bahnschrift",
+            s.support(),
             n,
             x + dx * 50. - 14.,
             y + dy * 50. - 12.,
@@ -437,7 +459,7 @@ fn instrument(p: &mut Paint, s: Style, t: &Time) {
     p.round(x - 2., y - 2., 4., 4., 2., s.surface);
 
     p.tracked(
-        "Bahnschrift",
+        s.support(),
         DAYS[t.weekday],
         234.,
         28.,
@@ -450,7 +472,7 @@ fn instrument(p: &mut Paint, s: Style, t: &Time) {
         -1,
     );
     p.tracked(
-        "Bahnschrift",
+        s.support(),
         t.period(),
         435.,
         28.,
@@ -494,7 +516,7 @@ fn instrument(p: &mut Paint, s: Style, t: &Time) {
     p.round(now - 4., 156., 8., 8., 4., s.accent);
     let date = format!("{:02}   {}   {}", t.day, MONTHS[t.month], t.year);
     p.tracked(
-        "Bahnschrift",
+        s.support(),
         &date,
         234.,
         174.,

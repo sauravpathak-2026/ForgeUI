@@ -1,4 +1,6 @@
 //! Direct2D rendering and device-dependent resource caches, owned by the UI thread.
+#[path = "fonts.rs"]
+pub mod fonts;
 use std::{collections::HashMap, mem::ManuallyDrop, path::Path};
 use windows::{
     Win32::{
@@ -323,9 +325,13 @@ impl Paint {
         unsafe {
             let key = (name.to_owned(), (sz * 4.).round() as u16, weight, align);
             if !self.formats.contains_key(&key) {
+                let private = fonts::collection(&self.dw, name);
+                let family = private
+                    .as_ref()
+                    .map_or_else(|| HSTRING::from(name), |f| f.name.clone());
                 let Ok(f) = self.dw.CreateTextFormat(
-                    &HSTRING::from(name),
-                    None,
+                    &family,
+                    private.as_ref().map(|f| &f.collection),
                     DWRITE_FONT_WEIGHT(weight as i32),
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
@@ -457,6 +463,20 @@ impl Paint {
         mode: usize,
         opacity: f32,
     ) {
+        self.positioned_photo(id, x, y, w, h, r, mode, opacity, 0.5)
+    }
+    pub fn positioned_photo(
+        &self,
+        id: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        mode: usize,
+        opacity: f32,
+        anchor: f32,
+    ) {
         let Some(b) = self.images.get(id) else { return };
         unsafe {
             let sz = b.GetPixelSize();
@@ -487,7 +507,12 @@ impl Paint {
             }
             self.rt.DrawBitmap(
                 b,
-                Some(&bounds(x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh)),
+                Some(&bounds(
+                    x + (w - dw) * anchor,
+                    y + (h - dh) * anchor,
+                    dw,
+                    dh,
+                )),
                 opacity,
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,

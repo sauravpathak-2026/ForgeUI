@@ -1,31 +1,33 @@
-//! The same folded mark appears in Studio and in the Windows icon.
+//! Studio, startup and Windows use one 64-unit silhouette. The 45° gap
+//! separates the pale upper bevel from the apricot spine, even at 16 px.
+//! The Windows icon generator reads these constants directly.
 use crate::paint::Paint;
 
-// Clockwise facets of an italic F in a 64-unit design grid. The icon generator
-// reads these coordinates as well, keeping both sizes on the same silhouette.
-const FACETS: [(u32, [u8; 6]); 7] = [
-    (0xff6331, [11, 54, 20, 12, 25, 38]),
-    (0xe54227, [11, 54, 25, 38, 23, 47]),
-    (0xff8946, [20, 12, 29, 23, 25, 38]),
-    (0xffbc69, [20, 12, 56, 12, 29, 23]),
-    (0xff8339, [29, 23, 56, 12, 46, 23]),
-    (0xff9940, [27, 28, 46, 28, 36, 38]),
-    (0xff5427, [27, 28, 36, 38, 25, 38]),
-];
+pub const APRICOT: u32 = 0xff9868;
+pub const PALE: u32 = 0xffd3a7;
 
-pub fn draw_logo(p: &mut Paint, x: f32, y: f32, size: f32) {
+const SPINE: [(u8, u8); 4] = [(6, 5), (21, 20), (21, 46), (6, 61)];
+const CROSS: [(u8, u8); 4] = [(19, 24), (48, 24), (34, 38), (19, 38)];
+const CROWN: [(u8, u8); 4] = [(11, 4), (62, 4), (48, 18), (25, 18)];
+
+pub fn draw_logo(p: &Paint, x: f32, y: f32, size: f32) {
+    draw_parts(p, x, y, size, [(0., 0.); 3], [APRICOT, APRICOT, PALE]);
+}
+
+pub(super) fn draw_parts(
+    p: &Paint,
+    x: f32,
+    y: f32,
+    size: f32,
+    offsets: [(f32, f32); 3],
+    colours: [u32; 3],
+) {
     let s = size / 64.;
-    p.round(x, y, size, size, 14. * s, 0x23242b);
-    let point = |u: u8, v: u8| (x + u as f32 * s, y + v as f32 * s);
-    // Underpaint the seams between adjacent anti-aliased triangular faces.
-    for shape in [
-        [(11, 54), (20, 12), (29, 23), (23, 47)],
-        [(20, 12), (56, 12), (46, 23), (29, 23)],
-        [(27, 28), (46, 28), (36, 38), (25, 38)],
-    ] {
-        p.poly(&shape.map(|(u, v)| point(u, v)), 0xfd7134);
-    }
-    for (color, [a, b, c, d, e, f]) in FACETS {
-        p.poly(&[point(a, b), point(c, d), point(e, f)], color);
+    for (i, shape) in [SPINE, CROSS, CROWN].into_iter().enumerate() {
+        let (dx, dy) = offsets[i];
+        p.poly(
+            &shape.map(|(u, v)| (x + (u as f32 + dx) * s, y + (v as f32 + dy) * s)),
+            colours[i],
+        );
     }
 }

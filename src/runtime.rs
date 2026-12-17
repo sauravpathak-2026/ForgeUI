@@ -1,5 +1,8 @@
 //! Standalone widget process. The hidden host provides a single stable IPC
 //! target, even when Studio replaces every widget in a layout.
+#[path = "tray.rs"]
+mod tray;
+
 use crate::{model::Theme, paint, session::Session, widget};
 use std::{
     mem::{size_of, zeroed},
@@ -38,6 +41,16 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, a: WPARAM, b: LPARAM) -> LR
         match m {
             WM_SETTINGCHANGE if a != SPI_SETWORKAREA as usize => DefWindowProcW(h, m, a, b),
             WM_CLOSE | RELOAD | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => {
+                PostMessageW(h, REDISPATCH, m as usize, 0);
+                0
+            }
+            // Explorer also sends notifications synchronously. Hand them off
+            // to the outer loop before showing a menu or changing the runtime.
+            tray::CALLBACK if a == 1 && matches!(b as u32, WM_LBUTTONUP | WM_RBUTTONUP) => {
+                PostMessageW(h, REDISPATCH, m as usize, b);
+                0
+            }
+            _ if tray::explorer_restarted(m) => {
                 PostMessageW(h, REDISPATCH, m as usize, 0);
                 0
             }
@@ -262,6 +275,13 @@ fn minute() -> ((u16, u16, u16), u16) {
     }
 }
 
+fn open_studio(owner: HWND) {
+    let result = std::env::current_exe().and_then(|exe| Command::new(exe).arg("--skip").spawn());
+    if let Err(e) = result {
+        crate::system::message(owner, &format!("Could not open ForgeUI. {e}"));
+    }
+}
+
 pub fn run(dir: &Path) -> Result<(), String> {
     unsafe {
         let old = FindWindowW(HOST, null());
@@ -283,10 +303,19 @@ pub fn run(dir: &Path) -> Result<(), String> {
         }
     }
     let host = Window::new(HOST, 0)?;
+    // Earlier 0.5 hosts left this field empty. Studio checks it only on publish
+    // so an old runtime won't silently render a new layout with fallback fonts.
+    unsafe {
+        SetWindowLongPtrW(host.0, GWLP_USERDATA, 507);
+    }
     let mut theme = Theme::load_live(dir)?;
     let mut session = Session::load(dir)?;
     theme.design.screen = crate::system::screen();
     let mut tiles = layout(&theme, &session)?;
+    if tiles.iter().all(Option::is_none) {
+        return Ok(());
+    }
+    let tray = tray::Tray::new(host.0);
     let mut drag: Option<Drag> = None;
     let mut last_minute = minute();
     let mut last_memory = std::time::Instant::now();
@@ -312,6 +341,18 @@ pub fn run(dir: &Path) -> Result<(), String> {
         if h == host.0 {
             match event {
                 WM_CLOSE => break,
+                tray::CALLBACK => {
+                    match tray.click(msg.lParam as u32) {
+                        Some(tray::Action::Open) => open_studio(h),
+                        Some(tray::Action::Stop) => break,
+                        None => {}
+                    }
+                    continue;
+                }
+                _ if tray::explorer_restarted(event) => {
+                    tray.add();
+                    continue;
+                }
                 RELOAD | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                     if event == RELOAD {
                         theme = Theme::load_live(dir)?;
@@ -367,11 +408,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
             let tile = tiles[i].as_mut().unwrap();
             match event {
                 WM_RBUTTONUP => {
-                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                    Command::new(exe)
-                        .arg("--skip")
-                        .spawn()
-                        .map_err(|e| e.to_string())?;
+                    open_studio(h);
                     continue;
                 }
                 WM_MOUSEMOVE => {
@@ -563,7 +600,7 @@ fn hidden_native_surfaces() {
                 paint::Paint::window(windows::Win32::Foundation::HWND(win.0), 1280, 820, false)
                     .unwrap();
             p.begin(1.);
-            crate::intro::draw(&mut p, 1280., 820., 1.8);
+            crate::intro::draw(&mut p, 1280., 820., 0.8);
             p.end().unwrap();
             p.resize(1080, 700).unwrap();
             let mut ui = crate::studio::StudioWindow::open(
@@ -571,12 +608,13 @@ fn hidden_native_surfaces() {
                 true,
             )
             .unwrap();
-            for page in 0..8 {
+            for page in 0..=8 {
                 ui.page = page;
                 p.begin(0.84);
                 ui.draw(&mut p, 1280., 820., false);
                 p.end().unwrap();
             }
+            crate::studio::test_surfaces(&mut ui, &mut p);
         }
         UnregisterClassW(TILE, GetModuleHandleW(null()));
         CoUninitialize();

@@ -1,58 +1,80 @@
-FORGE UI    /    0.5.5
+ForgeUI 0.5.7
 Windows x64
 
-Open ForgeUI-0.5.5.exe. Keep PresentMon beside it in its own folder for FPS capture.
-Click or press Esc to skip the intro. Replay or disable it in Settings.
+Extract the full Windows archive and open ForgeUI-0.5.7.exe. Keep Fonts and
+PresentMon beside the executable. The app is unsigned. The new F opening
+lasts 1.6 seconds. Click or press Esc to skip. Replay or disable it in Settings.
 
-DESIGNER
-The first launch opens Designer. Select a widget and compare Editorial, Glass
-and Instrument. Use the arrows beside the picture name to try another image.
-This changes the draft only. Click Installed fonts for more typefaces.
-Choose Accent, Text or Surface. Select a swatch, use + for the colour picker
-or click the hex value. Reset colour restores the automatic setting.
-Style all copies the look, font, colour and lighting to the other widgets.
-Their individual opacity, positions and on/off switches stay unchanged.
-Reset layer removes the style overrides. Ctrl+Z and Ctrl+Y undo and redo
-up to 40 draft changes during this session.
+UPGRADING FROM 0.5.5
+Close the older Studio first. ForgeUI reuses your drafts, saved themes,
+pictures, widget layouts and study data in %LOCALAPPDATA%\ForgeUI\v0.5.
+You can back up this folder before updating. Keep linked pictures available.
+If earlier widgets are running, you may be asked to restart them when you
+publish. If you use sign-in startup, disable it in the older version before
+moving it. Publish a layout in 0.5.7 and enable Start widgets at sign-in
+in Settings to use this executable.
 
-Enable widget includes a hidden widget in the draft. Use Widgets to arrange
-and resize. Show widgets publishes all enabled layers. Save theme keeps a copy
-of the draft in My themes. Apply desktop also changes the Windows background.
+YOUR FIRST DESKTOP
+1. Studio opens on Personalize. Choose a wallpaper, use Add images or
+   select Windows picture in the left sidebar to import your background.
+2. In Appearance, choose Fill, Fit or Stretch. If Fill crops your photo,
+   drag the background to reposition it. Centre picture resets the crop.
+   Drag Dim wallpaper or click the percentage to enter a value from 0 to 80.
+   Auto follows the picture's palette. Choose a swatch to lock the accent.
+   Click Locked to return to Auto.
+3. Open Widgets in the sidebar. Switch on layers and drag them in the
+   preview. Select a layer to change its size or pin it on top. Choose
+   Widget gallery to see samples, then Arrange to return to the layout.
+4. Open Widget designer to style a single widget. Try Editorial, Glass or
+   Instrument. Enable widget includes a hidden widget in your draft.
+5. Open Theme designer to use Guides or Style all layers. Save a copy
+   stores the design in My themes. Save before starting a new theme,
+   loading a profile or opening another theme.
 
-In Personalize, Auto chooses a new accent from each selected picture. Selecting
-a swatch locks the accent. Click Locked to turn Auto back on. Widget-specific
-colours take priority. Text contrast follows the draft wallpaper and position.
-A running slideshow keeps the published widget colours.
+PREVIEW AND APPLY
+In Personalize, hold Compare or Space to see the starting design or the
+last wallpaper applied this session. F11 enlarges the preview. Esc returns.
+Ctrl+Z and Ctrl+Y undo and redo draft changes.
+
+Choose Apply desktop in Personalize or Theme designer. Review the changes
+and pick Wallpaper and widgets, Wallpaper only or Widgets only. Confirm
+any wallpaper change. The picture and fit apply to all displays. Widgets
+use the primary display. Undo wallpaper in the sidebar restores the prior
+static background and fit. Keep the original pictures available for undo.
+
+TYPEFACES
+In Personalize, click the font name below Theme accent to see six pairs
+made from twelve included families. Selecting a pair here resets individual
+font choices. In Widget designer, click the font name to change one widget.
+The Clock picker includes Date typeface. Installed fonts opens the Windows
+font picker. The bundled fonts stay private to ForgeUI.
+
+LIVE WIDGETS
+Choose Widgets > Show widgets to publish. Publish again after edits.
+Close Studio to leave widgets running. Click the F in the Windows system
+tray to reopen Studio. Right-click it and choose Stop widgets, or click
+Stop in the lower-left Live widgets panel. Use Widgets > Load live layout
+to bring desktop positions, pins and styles into the draft.
+
+For a study session, choose Profiles > Study, then Widgets > Show widgets.
+On the desktop, click the timer goal to edit it or add daily tasks.
+
+WALLPAPERS AND SLIDESHOW
+Add images copies JPEG, PNG, WebP and BMP files. Select several with Ctrl or
+Shift, or drop them into Studio. Add folder reads pictures directly inside
+a folder. Choose Yes to link the originals or No to copy them for offline
+use. Add the folder again to pick up changes. Esc cancels an import.
+
+Open Slideshow in the sidebar. Select at least two pictures in order,
+choose 10 or 15 seconds, then Start slideshow and confirm. Playback
+continues after Studio closes. Stop slideshow keeps the current picture.
 
 GAMING
-Open Gaming, choose FPS, Compact or Panel and select Launch HUD.
-Move the preview or pick a corner. Launch again to publish changes.
-Compact shows FPS, GPU use and GPU temperature. Panel also shows CPU and RAM.
-The HUD is pinned and click-through by default. Reopen Forge UI and use
-Stop at the lower left to close it. Launch HUD replaces any live widgets.
-To combine the HUD with other widgets, use Widgets and Show widgets.
+Open Gaming, choose FPS, Compact or Panel and select Launch HUD. This
+replaces the live widgets with the HUD alone. To combine it with other
+widgets, enable all the layers you want in Widgets and use Show widgets.
+Allow a few seconds for FPS in a windowed or borderless game. A dash means
+no recent reading. N/A means frame capture is unavailable.
 
-In a windowed or borderless game, allow a few seconds for FPS to appear.
-FPS measures submitted frames for the foreground process. The studio preview
-only runs the hardware sensors. A dash means no recent reading. N/A means
-frame capture could not start. The Intel PresentMon helper requires access
-to Windows performance tracing. Forge does not request elevated access.
-Exclusive fullscreen may hide the overlay.
-
-WALLPAPERS
-Open Slideshow. Select pictures in order or import several with Ctrl or Shift.
-Choose 10 or 15 seconds, then Start slideshow and confirm. It continues after
-Studio closes. Select Stop slideshow to keep the last picture. Undo wallpaper
-restores the earlier static picture and fit. Keep the original files available.
-
-STUDY AND WORK
-Choose a profile and open Widgets. Select Show widgets. Click the timer goal
-or add daily tasks on the desktop. Right-click an interactive widget for Studio.
-
-Studio saves locally in %LOCALAPPDATA%\ForgeUI\v0.5. The first launch copies
-previous drafts, imports and tasks. If the old 0.4 widgets are running, Forge
-offers to switch versions when you publish. The previous files stay available.
-Windows settings change only on request.
-The Forge development binary is unsigned. The bundled Intel helper and its
-licence notices are in PresentMon. No additional language runtime is needed.
-
+Fonts holds the font licences. PresentMon contains the Intel helper,
+its licence and third-party notices.

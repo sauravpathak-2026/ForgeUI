@@ -216,7 +216,60 @@ fn record(dir: &Path) -> PathBuf {
     dir.join("wallpaper-undo.json")
 }
 
-fn save(dir: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct UndoRecord {
+    // 0.5.5 stored a plain Snapshot. Keep it flattened so either version can
+    // read the original display mapping, with a stronger guard on new records.
+    #[serde(flatten)]
+    original: Snapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected: Option<Snapshot>,
+}
+
+impl UndoRecord {
+    fn matches(&self, dir: &Path, current: &Snapshot) -> bool {
+        if let Some(expected) = &self.expected {
+            return expected == current;
+        }
+        // Earlier 0.5 builds did not record the picture they applied. A legacy
+        // restore must still be a single Forge-rendered image on every display,
+        // with the original display set and background colour intact.
+        let Some(file) = current.monitors.values().next() else {
+            return false;
+        };
+        if !current.monitors.keys().eq(self.original.monitors.keys())
+            || current.color != self.original.color
+            || !matches!(current.fit, Fit::Fill | Fit::Fit | Fit::Stretch)
+            || !current.monitors.values().all(|p| p == file)
+            || file.parent() != Some(dir)
+        {
+            return false;
+        }
+        let Some(name) = file.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|n| n.is_ascii_digit());
+        if let Some(idx) = name
+            .strip_prefix("wall-forge05-")
+            .and_then(|s| s.strip_suffix(".jpg"))
+        {
+            return digits(idx);
+        }
+        let Some(stem) = name.strip_suffix(".png") else {
+            return false;
+        };
+        // Original imported PNG or a dimmed built-in / imported image.
+        if digits(stem) {
+            return true;
+        }
+        let Some((id, dim)) = stem.strip_prefix("wall-").and_then(|s| s.rsplit_once('-')) else {
+            return false;
+        };
+        digits(id.strip_prefix("forge05-").unwrap_or(id)) && digits(dim)
+    }
+}
+
+fn save(dir: &Path, snapshot: &UndoRecord) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let pending = dir.join(format!("wallpaper-undo-{}.tmp", std::process::id()));
     let bytes = serde_json::to_vec(snapshot)?;
@@ -228,7 +281,7 @@ fn save(dir: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
     fs::rename(pending, record(dir))
 }
 
-fn load(dir: &Path) -> Result<Option<Snapshot>, String> {
+fn load(dir: &Path) -> Result<Option<UndoRecord>, String> {
     match fs::read(record(dir)) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
@@ -239,7 +292,15 @@ fn load(dir: &Path) -> Result<Option<Snapshot>, String> {
 }
 
 pub fn can_undo(state_dir: &Path) -> bool {
-    record(state_dir).is_file()
+    matches!(load(state_dir), Ok(Some(_)))
+}
+
+pub fn undo_prompt(dir: &Path) -> &'static str {
+    if matches!(load(dir), Ok(Some(UndoRecord { expected: None, .. }))) {
+        "Your earlier ForgeUI version saved a backup without recording the exact picture it applied. Restore it only if the current picture is still the one you chose in ForgeUI. Widgets will stay as they are."
+    } else {
+        "This restores your previous static background and picture fit. Widgets will stay as they are."
+    }
 }
 
 fn change(
@@ -256,10 +317,13 @@ fn change(
             }
             (target, History::Save)
         }
-        None => (
-            load(dir)?.ok_or("No previous wallpaper saved.")?,
-            History::Consume,
-        ),
+        None => {
+            let record = load(dir)?.ok_or("No previous wallpaper saved.")?;
+            if !record.matches(dir, &before) {
+                return Err("The desktop no longer matches the last Forge wallpaper. Windows was left unchanged.".into());
+            }
+            (record.original, History::Consume)
+        }
     };
     commit(backend, dir, &before, &target, history)
 }
@@ -286,15 +350,29 @@ fn commit(
     if !before.monitors.keys().eq(target.monitors.keys()) {
         return Err("Reconnect the original displays to restore their wallpapers.".into());
     }
-    let previous = load(dir)?;
-    if history == History::Save {
-        save(dir, before).map_err(|e| format!("Could not save the previous wallpaper: {e}"))?;
-    } else if history == History::Keep {
+    let previous = if history != History::Consume {
+        let previous = load(dir)?;
+        let original = if history == History::Keep {
+            let backup = previous.as_ref().ok_or("Wallpaper backup is missing.")?;
+            if !backup.matches(dir, before) {
+                return Err("Wallpaper history changed. Slideshow stopped.".into());
+            }
+            backup.original.validate()?;
+            &backup.original
+        } else {
+            before
+        };
+        // Advance the expected desktop on each frame. The original stays
+        // fixed through a playlist, including a replacement playlist.
+        let next = UndoRecord {
+            original: original.clone(),
+            expected: Some(target.clone()),
+        };
+        save(dir, &next).map_err(|e| format!("Could not save the previous wallpaper: {e}"))?;
         previous
-            .as_ref()
-            .ok_or("Wallpaper backup is missing.")?
-            .validate()?;
-    }
+    } else {
+        None
+    };
 
     if target != before
         && let Err(e) = backend.set(target)
@@ -302,7 +380,7 @@ fn commit(
         if let Err(rollback) = backend.set(before) {
             return Err(format!("{e} Restore failed: {rollback}"));
         }
-        if history == History::Save {
+        if history != History::Consume {
             let restored = match previous {
                 Some(snapshot) => save(dir, &snapshot),
                 None => fs::remove_file(record(dir)),
@@ -434,7 +512,13 @@ mod tests {
         api.fail.set(true);
         assert!(apply(Fit::Span).is_err());
         assert_eq!(api.read().unwrap(), shared);
-        assert_eq!(load(&dir).unwrap(), Some(original.clone()));
+        assert_eq!(
+            load(&dir).unwrap(),
+            Some(UndoRecord {
+                original: original.clone(),
+                expected: Some(shared.clone())
+            })
+        );
         // Avoid applying a restore to a different physical monitor.
         api.active.borrow_mut().monitors.remove("b");
         assert!(undo().is_err());
@@ -447,6 +531,51 @@ mod tests {
         assert_eq!(api.read().unwrap(), original);
         assert!(!can_undo(&dir));
         for file in files {
+            fs::remove_file(file).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_undo_requires_a_generated_wallpaper_and_unchanged_displays() {
+        let dir = std::env::temp_dir().join(format!("forge-old-undo-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let original_file = dir.join("original.png");
+        let rendered = dir.join("wall-forge05-1.jpg");
+        File::create(&original_file).unwrap();
+        File::create(&rendered).unwrap();
+        let original = Snapshot {
+            fit: Fit::Center,
+            color: 0x222222,
+            monitors: BTreeMap::from([("primary".into(), original_file.clone())]),
+        };
+        fs::write(record(&dir), serde_json::to_vec(&original).unwrap()).unwrap();
+        assert!(can_undo(&dir));
+        assert!(undo_prompt(&dir).contains("earlier"));
+        let backup = load(&dir).unwrap().unwrap();
+        for name in ["1234.png", "wall-1234-15.png", "wall-forge05-4-20.png"] {
+            assert!(backup.matches(&dir, &original.with_picture(&dir.join(name), Fit::Fill)));
+        }
+        assert!(!backup.matches(
+            &dir,
+            &original.with_picture(&dir.join("photos/1234.png"), Fit::Fit)
+        ));
+        let api = Fake {
+            active: RefCell::new(original.with_picture(&original_file, Fit::Fit)),
+            fail: Cell::new(false),
+            writes: Cell::new(0),
+        };
+        assert!(change(&api, &dir, None).is_err());
+        assert_eq!(api.writes.get(), 0);
+        assert!(can_undo(&dir));
+        let mut edited = original.with_picture(&rendered, Fit::Fill);
+        edited.monitors.insert("other".into(), rendered.clone());
+        assert!(!backup.matches(&dir, &edited));
+        *api.active.borrow_mut() = original.with_picture(&rendered, Fit::Fill);
+        change(&api, &dir, None).unwrap();
+        assert_eq!(api.read().unwrap(), original);
+        assert!(!can_undo(&dir));
+        for file in [original_file, rendered] {
             fs::remove_file(file).unwrap();
         }
         fs::remove_dir(dir).unwrap();
@@ -483,18 +612,34 @@ mod tests {
         // The first frame is identical to the current background.
         assert!(frame(&api, &dir, &original, &original, true).unwrap());
         assert_eq!(api.writes.get(), 0);
-        assert_eq!(load(&dir).unwrap(), Some(original.clone()));
+        assert_eq!(
+            load(&dir).unwrap(),
+            Some(UndoRecord {
+                original: original.clone(),
+                expected: Some(original.clone())
+            })
+        );
         assert!(frame(&api, &dir, &original, &second, false).unwrap());
         api.fail.set(true);
         assert!(frame(&api, &dir, &second, &third, false).is_err());
         assert_eq!(api.read().unwrap(), second);
         assert!(frame(&api, &dir, &second, &third, false).unwrap());
-        assert_eq!(load(&dir).unwrap(), Some(original.clone()));
+        assert_eq!(
+            load(&dir).unwrap(),
+            Some(UndoRecord {
+                original: original.clone(),
+                expected: Some(third.clone())
+            })
+        );
         // A user's action takes precedence even between repeated playlists.
         *api.active.borrow_mut() = second.clone();
         let writes = api.writes.get();
         assert!(!frame(&api, &dir, &third, &original, false).unwrap());
         assert_eq!(api.writes.get(), writes);
+        assert!(change(&api, &dir, None).is_err());
+        assert_eq!(api.writes.get(), writes);
+        assert_eq!(api.read().unwrap(), second);
+        *api.active.borrow_mut() = third;
         change(&api, &dir, None).unwrap();
         assert_eq!(api.read().unwrap(), original);
         for f in paths {

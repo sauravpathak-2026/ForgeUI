@@ -1,8 +1,8 @@
 1 ICON "forge.ico"
 
 1 VERSIONINFO
- FILEVERSION 0,5,5,0
- PRODUCTVERSION 0,5,5,0
+ FILEVERSION 0,5,7,0
+ PRODUCTVERSION 0,5,7,0
  FILEOS 0x40004
  FILETYPE 0x1
 BEGIN
@@ -10,12 +10,12 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Forge UI - Desktop studio\0"
-            VALUE "FileVersion", "0.5.5\0"
+            VALUE "FileDescription", "ForgeUI - Desktop studio\0"
+            VALUE "FileVersion", "0.5.7\0"
             VALUE "InternalName", "ForgeUI\0"
-            VALUE "OriginalFilename", "ForgeUI-0.5.5.exe\0"
-            VALUE "ProductName", "Forge UI\0"
-            VALUE "ProductVersion", "0.5.5\0"
+            VALUE "OriginalFilename", "ForgeUI-0.5.7.exe\0"
+            VALUE "ProductName", "ForgeUI\0"
+            VALUE "ProductVersion", "0.5.7\0"
         END
     END
     BLOCK "VarFileInfo"
