@@ -17,7 +17,7 @@ The new F settles into the sidebar during a 1.6-second opening. Click or press *
 3. Use **Widget designer** to style an individual widget. Open **Theme designer** to try a shared style and save the whole desktop with **Save a copy**.
 4. Open **My themes** to revisit a saved design. Choose **Apply desktop** in **Personalize** or **Theme designer** when you are ready to change the desktop.
 
-### Upgrading from 0.5.5
+### Upgrading from 0.5.0
 
 Close the previous Studio window before starting 0.5.7. Both versions use `%LOCALAPPDATA%\ForgeUI\v0.5` for drafts, saved themes, imported pictures, widget layouts and study data. Your existing font choices keep their original references. You can back up this folder before switching versions. If older widgets are running, ForgeUI can ask to restart them when you publish a layout.
 

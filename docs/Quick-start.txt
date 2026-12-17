@@ -5,7 +5,7 @@ Extract the full Windows archive and open ForgeUI-0.5.7.exe. Keep Fonts and
 PresentMon beside the executable. The app is unsigned. The new F opening
 lasts 1.6 seconds. Click or press Esc to skip. Replay or disable it in Settings.
 
-UPGRADING FROM 0.5.5
+UPGRADING FROM 0.5.0
 Close the older Studio first. ForgeUI reuses your drafts, saved themes,
 pictures, widget layouts and study data in %LOCALAPPDATA%\ForgeUI\v0.5.
 You can back up this folder before updating. Keep linked pictures available.
